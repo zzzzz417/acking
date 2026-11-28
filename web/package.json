@@ -1,0 +1,11 @@
+{
+  "name": "web",
+  "private": true,
+  "packageManager": "pnpm@11.0.0",
+  "scripts": {
+    "dev:blog": "pnpm --filter @acking/blog dev",
+    "dev:oj": "pnpm --filter @acking/online-judge dev",
+    "dev:sso": "pnpm --filter @acking/sso-login dev",
+    "build": "pnpm -r build"
+  }
+}

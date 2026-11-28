@@ -1,0 +1,38 @@
+package api
+
+import (
+	"github.com/gin-contrib/cors"
+	"github.com/gin-contrib/gzip"
+	"github.com/gin-contrib/requestid"
+	"github.com/gin-gonic/gin"
+	"github.com/zzzz417/acking/services/pkg/platform/httpx/middleware"
+)
+
+func NewRouter(di *Container) *gin.Engine {
+	r := gin.New()
+	r.Use(requestid.New())
+	r.Use(middleware.Trace())
+	r.Use(middleware.AccessLog(di.Logger))
+	r.Use(gin.Recovery())
+	r.Use(cors.New(cors.Config{
+		AllowMethods:  di.Config.AllowedMethods,
+		AllowOrigins:  di.Config.AllowedOrigins,
+		ExposeHeaders: []string{"X-Request-ID"},
+		AllowHeaders:  []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Request-ID"},
+	}))
+	r.Use(gzip.Gzip(gzip.DefaultCompression))
+
+	api := r.Group("/api")
+
+	healthApi := api.Group("/health")
+	healthApi.GET("/ping", func(c *gin.Context) {
+		c.JSON(200, gin.H{
+			"message": "pong",
+		})
+	})
+
+	authApi := api.Group("/auth")
+	authApi.POST("/sending/email", di.Auth.SendEmailVerifyCode)
+
+	return r
+}
