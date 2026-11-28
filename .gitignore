@@ -43,6 +43,7 @@ __screenshots__/
 
 
 go.work
+go.work.sum
 .env
 
 # pnpm
