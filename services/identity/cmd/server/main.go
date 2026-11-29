@@ -64,8 +64,6 @@ func Run() error {
 		}
 	}()
 
-
-
 	log.Println("create logger start")
 	logger, err := logx.NewLogger(cfg.Log)
 	if err != nil {
@@ -78,7 +76,6 @@ func Run() error {
 		}
 	}()
 
-
 	log.Println("create mailer start")
 	emailClient, err := emailx.NewMailerWithStartTLS(cfg.Email, redisClient, logger)
 	if err != nil {
@@ -90,7 +87,6 @@ func Run() error {
 			log.Printf("close email client error: %+v", err)
 		}
 	}()
-
 
 	log.Println("create di container start")
 	gin.SetMode(cfg.Server.RunMode)
