@@ -45,6 +45,7 @@ __screenshots__/
 go.work
 go.work.sum
 .env
+!deploy/.env
 
 # pnpm
 .pnpm-store

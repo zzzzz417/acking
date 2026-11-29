@@ -21,6 +21,7 @@ FROM alpine:latest
 WORKDIR /opt/identity
 
 COPY --from=Builder /out/server ./server
+COPY --from=Builder /src/identity/.env.docker .env
 EXPOSE 6656
 
 USER root
