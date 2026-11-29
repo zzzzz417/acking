@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"time"
 
+	_ "time/tzdata"
+
 	mysqlDriver "github.com/go-sql-driver/mysql"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
