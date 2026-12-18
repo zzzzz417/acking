@@ -71,6 +71,8 @@ type Mailer struct {
 }
 
 // NewMailer creates a Mailer for the requested TLS mode and starts its Asynq worker.
+// cfg and log must be non-nil, and redisClient must remain usable for the Mailer's lifetime.
+// Configuration defaults and validation belong to the caller's configuration-loading step.
 // The caller must call Close before closing redisClient, which remains caller-owned.
 func NewMailer(
 	cfg *config.Email,
@@ -173,6 +175,8 @@ func NewMailer(
 }
 
 // NewMailerWithImplicitTLS creates a Mailer that establishes TLS immediately when connecting.
+// It starts an Asynq worker and shares the caller-owned Redis client, as NewMailer does.
+// The caller must call Close before closing redisClient.
 func NewMailerWithImplicitTLS(
 	cfg *config.Email,
 	redisClient *redis.Client,
@@ -182,6 +186,8 @@ func NewMailerWithImplicitTLS(
 }
 
 // NewMailerWithStartTLS creates a Mailer that requires the SMTP server to upgrade with STARTTLS.
+// It starts an Asynq worker and shares the caller-owned Redis client, as NewMailer does.
+// The caller must call Close before closing redisClient.
 func NewMailerWithStartTLS(
 	cfg *config.Email,
 	redisClient *redis.Client,
@@ -191,6 +197,7 @@ func NewMailerWithStartTLS(
 }
 
 // Close gracefully stops the async worker and closes any active SMTP connection.
+// It blocks until worker shutdown finishes; active tasks use the configured shutdown timeout.
 // It does not close the shared Redis client.
 func (m *Mailer) Close() error {
 	m.workerServer.Shutdown()
@@ -218,6 +225,9 @@ type EmailPayload struct {
 }
 
 // EnqueueForSendEmail serializes email and enqueues it for asynchronous delivery.
+// It propagates the trace ID and applies the configured retry count and per-attempt timeout.
+// ctx controls enqueueing, not the lifetime of the later worker attempt.
+// A nil error confirms queue submission, not SMTP acceptance or recipient delivery.
 func (m *Mailer) EnqueueForSendEmail(ctx context.Context, email *EmailPayload) error {
 	b, err := json.Marshal(email)
 	if err != nil {
@@ -239,8 +249,9 @@ func (m *Mailer) EnqueueForSendEmail(ctx context.Context, email *EmailPayload) e
 	return nil
 }
 
-// ProcessTask decodes a SendEmailTaskType task and delivers the resulting message over SMTP.
+// ProcessTask decodes a SendEmailTaskType task and submits the resulting message over SMTP.
 // Returning an error allows Asynq to apply the task's configured retry policy.
+// A nil error confirms SMTP submission, not delivery to the recipient's inbox.
 func (m *Mailer) ProcessTask(ctx context.Context, t *asynq.Task) error {
 	var p EmailPayload
 	if err := json.Unmarshal(t.Payload(), &p); err != nil {

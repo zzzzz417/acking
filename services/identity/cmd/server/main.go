@@ -14,14 +14,17 @@ import (
 	"github.com/zzzz417/acking/services/identity/internal/api"
 	authservice "github.com/zzzz417/acking/services/identity/internal/auth/application"
 	authemail "github.com/zzzz417/acking/services/identity/internal/auth/infrastructure/email"
+	authmysql "github.com/zzzz417/acking/services/identity/internal/auth/infrastructure/mysql"
 	authredis "github.com/zzzz417/acking/services/identity/internal/auth/infrastructure/redis"
 	authhttp "github.com/zzzz417/acking/services/identity/internal/auth/transport/http"
 	"github.com/zzzz417/acking/services/identity/internal/platform/config"
 	"github.com/zzzz417/acking/services/identity/internal/platform/emailx"
+	"github.com/zzzz417/acking/services/identity/internal/platform/jwtx"
 	"github.com/zzzz417/acking/services/pkg/platform/configx"
 	"github.com/zzzz417/acking/services/pkg/platform/databasex"
 	"github.com/zzzz417/acking/services/pkg/platform/logx"
 	"github.com/zzzz417/acking/services/pkg/platform/redisx"
+	"github.com/zzzz417/acking/services/pkg/snowflakes"
 )
 
 func main() {
@@ -32,6 +35,9 @@ func main() {
 }
 
 // Run initializes application dependencies, serves HTTP requests, and shuts down gracefully.
+// It loads the optional .env file, starts the email worker, and owns the clients it creates.
+// SIGINT and SIGTERM trigger HTTP shutdown using the configured timeout, followed by cleanup.
+// Database schema changes belong to the separate migration command.
 func Run() error {
 	log.Println("load config start")
 	cfg := config.NewConfig()
@@ -88,19 +94,33 @@ func Run() error {
 		}
 	}()
 
+	idGen, err := snowflakes.New(cfg.Server.SnowflakeGeneratorID)
+	if err != nil {
+		return fmt.Errorf("create id generator err: %w", err)
+	}
+
+	signer, err := jwtx.NewSignerFromFile(cfg.Token.PrivateKeyFile, cfg.Token.Issuer)
+	if err != nil {
+		return fmt.Errorf("create token signer err: %w", err)
+	}
+
 	log.Println("create di container start")
 	gin.SetMode(cfg.Server.RunMode)
 	authService := authservice.NewService(
 		authemail.NewEmailStore(emailClient),
 		authredis.NewStore(redisClient, cfg.Redis.ServiceName, cfg.Server.VerifyCodeExpiration),
+		authmysql.NewUserRepo(dbClient.GormDB),
+		authmysql.NewClientRepo(dbClient.GormDB),
+		signer,
+		authmysql.NewAuditRepo(dbClient.GormDB),
+		cfg.Server,
+		idGen,
+		logger,
 	)
-	authHandler := authhttp.NewHandler(authService, logger)
+	authHandler := authhttp.NewHandler(authService, signer, cfg.Server, logger)
 
 	di, err := api.NewContainer(
 		api.WithLogger(logger),
-		//api.WithRedisClient(redisClient),
-		//api.WithDatabase(dbClient),
-		//api.WithMailer(emailClient),
 		api.WithConfig(cfg.Server),
 		api.WithAuthHandler(authHandler),
 	)

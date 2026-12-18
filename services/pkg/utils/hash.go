@@ -2,6 +2,7 @@ package utils
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 
 	"golang.org/x/crypto/bcrypt"
 )
@@ -10,6 +11,13 @@ import (
 func SHA256q(data string) string {
 	res := sha256.Sum256([]byte(data))
 	return string(res[:])
+}
+
+// SHA256Hex returns the lowercase hexadecimal SHA-256 digest of data.
+// It suits high-entropy secrets such as random tokens and client secrets, not user passwords.
+func SHA256Hex(data string) string {
+	res := sha256.Sum256([]byte(data))
+	return hex.EncodeToString(res[:])
 }
 
 // BcryptGen Register: Generate the hash (the salt is already embedded in the result and does not need to be stored separately)

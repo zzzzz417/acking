@@ -1,54 +1,35 @@
 package http
 
 import (
-	"net/http"
-
 	"github.com/gin-gonic/gin"
 	authservice "github.com/zzzz417/acking/services/identity/internal/auth/application"
-	domain "github.com/zzzz417/acking/services/identity/internal/auth/domain"
-	"github.com/zzzz417/acking/services/identity/internal/platform/httpx"
+	"github.com/zzzz417/acking/services/identity/internal/platform/config"
+	"github.com/zzzz417/acking/services/identity/internal/platform/jwtx"
 	"github.com/zzzz417/acking/services/pkg/platform/tracex"
 	"go.uber.org/zap"
 )
 
+// Handler adapts authentication HTTP requests to the application service.
 type Handler struct {
-	auth *authservice.Service
-	log  *zap.Logger
+	auth   *authservice.Service
+	signer *jwtx.Signer
+	cfg    *config.Server
+	log    *zap.Logger
 }
 
-func NewHandler(auth *authservice.Service, log *zap.Logger) *Handler {
+// NewHandler borrows a ready authentication service, access-token signer, server configuration,
+// and logger. The signer publishes the public key set; cfg supplies the session cookie attributes.
+// All arguments must be non-nil; their lifecycle remains owned by the caller.
+func NewHandler(auth *authservice.Service, signer *jwtx.Signer, cfg *config.Server, log *zap.Logger) *Handler {
 	return &Handler{
-		auth: auth,
-		log:  log,
+		auth:   auth,
+		signer: signer,
+		cfg:    cfg,
+		log:    log,
 	}
 }
 
-func (h *Handler) SendEmailVerifyCode(c *gin.Context) {
-	var req domain.SendEmailVerifyCodeRequest
-	var logger = h.log.With(zap.String("trace_id", tracex.TraceID(c.Request.Context())))
-	if err := c.ShouldBindJSON(&req); err != nil {
-		logger.Warn("ShouldBindJSON err", zap.Error(err))
-		c.JSON(http.StatusBadRequest, httpx.ResponseJson(
-			http.StatusBadRequest,
-			"invalid email",
-			nil,
-		))
-		return
-	}
-
-	if err := h.auth.SendEmailVerifyCode(c.Request.Context(), req.Email); err != nil {
-		logger.Warn("Send email verify code err", zap.Error(err))
-		c.JSON(http.StatusBadRequest, httpx.ResponseJson(
-			http.StatusBadRequest,
-			"",
-			nil,
-		))
-		return
-	}
-
-	c.JSON(http.StatusOK, httpx.ResponseJson(
-		http.StatusOK,
-		"OK",
-		nil,
-	))
+// traceLog attaches the trace ID from the request context to handler log entries.
+func (h *Handler) traceLog(c *gin.Context) *zap.Logger {
+	return h.log.With(zap.String("trace_id", tracex.TraceID(c.Request.Context())))
 }

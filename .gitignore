@@ -50,3 +50,7 @@ go.work.sum
 # pnpm
 .pnpm-store
 .pnpm/
+
+# Token signing keys
+*.pem
+secrets/

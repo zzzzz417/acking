@@ -23,6 +23,9 @@ services:
       REDIS_PASSWORD: ${REDIS_PASSWORD}
     env_file:
       - .env
+    volumes:
+      # RS256 signing key; generate it with scripts/gen-token-key.sh.
+      - ./secrets/identity-token.pem:/opt/identity/secrets/token.pem:ro
     depends_on:
       mysql:
         condition: service_healthy

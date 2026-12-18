@@ -1,0 +1,6 @@
+
+DROP TABLE IF EXISTS user;
+
+DROP TABLE IF EXISTS client_redirect_uri;
+
+DROP TABLE IF EXISTS client;

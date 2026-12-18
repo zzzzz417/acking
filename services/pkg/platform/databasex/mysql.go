@@ -94,8 +94,10 @@ func makeDSN(cfg *Config) (string, error) {
 	driverCfg.ReadTimeout = cfg.ReadTimeout
 	driverCfg.WriteTimeout = cfg.WriteTimeout
 
+	timeZone := fmt.Sprintf("'%s'", cfg.TimePlace)
 	driverCfg.Params = map[string]string{
-		"charset": "utf8mb4",
+		"charset":   "utf8mb4",
+		"time_zone": timeZone,
 	}
 	return driverCfg.FormatDSN(), nil
 }
