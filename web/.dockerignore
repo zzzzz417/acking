@@ -3,3 +3,5 @@ dist
 .vite
 **/.vite-temp
 *.log
+
+.env*
