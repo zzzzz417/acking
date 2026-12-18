@@ -21,6 +21,18 @@ type userService interface {
 	FindByEmail(ctx context.Context, email string) (*domain.User, error)
 	// FindByID retrieves a non-deleted user; no match returns domain.ErrUserNotFound.
 	FindByID(ctx context.Context, id int64) (*domain.User, error)
+	// DisableUser atomically disables the user and increments its tokens version.
+	// No match returns domain.ErrUserNotFound; an already-disabled user returns domain.ErrUserAlreadyDisabled.
+	DisableUser(ctx context.Context, id int64) (int64, error)
+	// IncrementTokensVersion increments the user's tokens version for forced logout.
+	// No match returns domain.ErrUserNotFound.
+	IncrementTokensVersion(ctx context.Context, id int64) (int64, error)
+	// EnableUser enables a disabled user and increments its tokens version.
+	EnableUser(ctx context.Context, id int64) (int64, error)
+	// SetUserRole changes a non-root user's role and increments its tokens version.
+	SetUserRole(ctx context.Context, id int64, role int8) (int64, error)
+	// ListAdminUsers returns a page matching filter and optionally hides root accounts.
+	ListAdminUsers(ctx context.Context, filter domain.AdminUserFilter, hideRoot bool) ([]domain.AdminUserSummary, int64, error)
 	// CheckExistByEmail counts non-deleted users with the supplied email address.
 	CheckExistByEmail(ctx context.Context, email string) (int64, error)
 }
@@ -33,6 +45,24 @@ type clientService interface {
 	// FindByClientID returns the non-deleted client regardless of status;
 	// no match returns domain.ErrClientNotSupported.
 	FindByClientID(ctx context.Context, clientID string) (*domain.Client, error)
+	// ListAdminClients returns all clients and their active redirect URI registrations.
+	ListAdminClients(ctx context.Context) ([]domain.AdminClient, error)
+	// CreateAdminClient creates the client and redirect URI registrations in one transaction.
+	CreateAdminClient(ctx context.Context, client *domain.Client, uris []domain.ClientRedirectUri) error
+	// SetAdminClientStatus sets a client's active or disabled status.
+	SetAdminClientStatus(ctx context.Context, clientID string, status int8) error
+	// RotateAdminClientSecret replaces the persisted client secret digest.
+	RotateAdminClientSecret(ctx context.Context, clientID string, secretHash string) error
+	// AddAdminRedirectURI inserts or reactivates an exact redirect URI for clientID.
+	AddAdminRedirectURI(ctx context.Context, clientID string, uri *domain.ClientRedirectUri) error
+	// DeleteAdminRedirectURI soft-deletes uriID under clientID.
+	DeleteAdminRedirectURI(ctx context.Context, clientID string, uriID int64) error
+}
+
+// auditWriter stores redacted audit events for administrative mutations.
+type auditWriter interface {
+	// Create persists one audit event.
+	Create(ctx context.Context, event *domain.AdminAuditRecord) error
 }
 
 // redisStore defines verification records, operation locks, and login token records.
@@ -57,6 +87,8 @@ type redisStore interface {
 	SetTokensVersion(c context.Context, userID int64, version int64, ttl time.Duration) error
 	// GetSession returns the login session record; a missing or expired session returns nil, false, nil.
 	GetSession(c context.Context, session string) (*domain.SessionRecord, bool, error)
+	// DeleteSession removes the session record; a missing session is not an error.
+	DeleteSession(c context.Context, session string) error
 	// SetSession stores the session record keyed by the session-token hash for ttl.
 	SetSession(c context.Context, session string, record *domain.SessionRecord, ttl time.Duration) error
 	// SetAuthCode stores the authorization-code record for ttl.

@@ -33,6 +33,20 @@ var (
 	ErrInvalidGrant = errors.New("invalid grant")
 	// ErrInvalidSession indicates that a login session is unknown, expired, disabled, or revoked.
 	ErrInvalidSession = errors.New("invalid session")
+	// ErrForbidden indicates that an authenticated user lacks the required administrator role.
+	ErrForbidden = errors.New("forbidden")
+	// ErrUserAlreadyDisabled indicates that the target user is already disabled.
+	ErrUserAlreadyDisabled = errors.New("user already disabled")
+	// ErrUserAlreadyActive indicates that the target user is already active.
+	ErrUserAlreadyActive = errors.New("user already active")
+	// ErrInvalidAdminFilter indicates an unsupported status or role in a user-listing filter.
+	ErrInvalidAdminFilter = errors.New("invalid admin filter")
+	// ErrInvalidAdminInput indicates a malformed client ID, redirect URI, or status in an administration request.
+	ErrInvalidAdminInput = errors.New("invalid admin input")
+	// ErrClientAlreadyExists indicates that a non-deleted or soft-deleted client already uses the client ID.
+	ErrClientAlreadyExists = errors.New("client already exists")
+	// ErrRedirectURIExists indicates that the exact redirect URI is already registered for a client.
+	ErrRedirectURIExists = errors.New("redirect uri already exists")
 
 	// ErrKVNotExists is a legacy missing-record sentinel; the current store uses false, nil.
 	ErrKVNotExists = errors.New("KV does not exists")

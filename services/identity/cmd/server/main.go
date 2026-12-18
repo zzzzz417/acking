@@ -112,6 +112,7 @@ func Run() error {
 		authmysql.NewUserRepo(dbClient.GormDB),
 		authmysql.NewClientRepo(dbClient.GormDB),
 		signer,
+		authmysql.NewAuditRepo(dbClient.GormDB),
 		cfg.Server,
 		idGen,
 		logger,

@@ -22,6 +22,7 @@ type Service struct {
 	clients clientService
 	store   redisStore
 	signer  tokenSigner
+	audit   auditWriter
 
 	// idGen assigns user identifiers before persistence.
 	idGen *snowflakes.Generator
@@ -40,7 +41,7 @@ type Service struct {
 
 // NewService wires authentication dependencies and copies the verification-code size,
 // session lifetime, and authorization-code lifetime from cfg.
-// cfg, idGen, codes, store, users, clients, and signer must be non-nil and ready for use.
+// cfg, idGen, codes, store, users, clients, signer, and audit must be non-nil and ready for use.
 // It does not validate configuration or open or close dependency resources.
 func NewService(
 	codes CodeService,
@@ -48,6 +49,7 @@ func NewService(
 	users userService,
 	clients clientService,
 	signer tokenSigner,
+	audit auditWriter,
 	cfg *config.Server,
 	idGen *snowflakes.Generator,
 	log *zap.Logger,
@@ -58,6 +60,7 @@ func NewService(
 		users:              users,
 		clients:            clients,
 		signer:             signer,
+		audit:              audit,
 		codeSize:           cfg.VerifyCodeSize,
 		sessionTTL:         cfg.SessionTimeout,
 		authCodeTTL:        cfg.AuthCodeTimeout,

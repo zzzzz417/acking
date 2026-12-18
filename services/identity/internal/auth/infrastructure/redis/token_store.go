@@ -78,6 +78,13 @@ func (s *Store) GetSession(c context.Context, session string) (*domain.SessionRe
 	return record, true, nil
 }
 
+// DeleteSession removes the record stored under the SHA-256 hash of session.
+// A missing session is not an error.
+func (s *Store) DeleteSession(c context.Context, session string) error {
+	key := recordKey(s.serverName, sessionPrefix, utils.SHA256Hex(session))
+	return s.redis.Del(c, key).Err()
+}
+
 // SetSession stores record under the SHA-256 hash of session for ttl.
 func (s *Store) SetSession(c context.Context, session string, record *domain.SessionRecord, ttl time.Duration) error {
 	key := recordKey(s.serverName, sessionPrefix, utils.SHA256Hex(session))

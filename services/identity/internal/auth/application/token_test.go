@@ -45,6 +45,26 @@ func (f *fakeUsers) FindByEmail(_ context.Context, email string) (*domain.User, 
 	}
 	return nil, domain.ErrUserNotFound
 }
+func (f *fakeUsers) DisableUser(_ context.Context, id int64) (int64, error) {
+	u, ok := f.byID[id]
+	if !ok {
+		return 0, domain.ErrUserNotFound
+	}
+	if u.Status != StatusActive {
+		return 0, domain.ErrUserAlreadyDisabled
+	}
+	u.Status = StatusDisabled
+	u.TokensVersion++
+	return u.TokensVersion, nil
+}
+func (f *fakeUsers) IncrementTokensVersion(_ context.Context, id int64) (int64, error) {
+	u, ok := f.byID[id]
+	if !ok {
+		return 0, domain.ErrUserNotFound
+	}
+	u.TokensVersion++
+	return u.TokensVersion, nil
+}
 func (f *fakeUsers) FindByID(_ context.Context, id int64) (*domain.User, error) {
 	if u, ok := f.byID[id]; ok {
 		cp := *u
@@ -56,6 +76,7 @@ func (f *fakeUsers) FindByID(_ context.Context, id int64) (*domain.User, error) 
 type fakeClients struct {
 	client   domain.Client
 	redirect domain.ClientRedirectUri
+	created  []domain.Client
 }
 
 func (f *fakeClients) LoginCheck(_ context.Context, clientID, redirectURI string) (*domain.ClientRedirectUri, error) {
@@ -74,10 +95,12 @@ func (f *fakeClients) FindByClientID(_ context.Context, clientID string) (*domai
 }
 
 type fixture struct {
-	svc   *Service
-	mr    *miniredis.Miniredis
-	rdb   *redis.Client
-	users *fakeUsers
+	svc     *Service
+	mr      *miniredis.Miniredis
+	rdb     *redis.Client
+	users   *fakeUsers
+	clients *fakeClients
+	audit   *fakeAudit
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -114,8 +137,9 @@ func newFixture(t *testing.T) *fixture {
 
 	cfg := &config.Server{VerifyCodeSize: 6, SessionTimeout: 2 * time.Hour, AuthCodeTimeout: 15 * time.Second}
 	store := authredis.NewStore(rdb, "identity", time.Minute)
-	svc := NewService(nil, store, users, clients, signer, cfg, nil, zap.NewNop())
-	return &fixture{svc: svc, mr: mr, rdb: rdb, users: users}
+	audit := &fakeAudit{}
+	svc := NewService(nil, store, users, clients, signer, audit, cfg, nil, zap.NewNop())
+	return &fixture{svc: svc, mr: mr, rdb: rdb, users: users, clients: clients, audit: audit}
 }
 
 func (f *fixture) login(t *testing.T) *domain.LoginGrant {
@@ -343,5 +367,103 @@ func TestSessionExpires(t *testing.T) {
 	f.mr.FastForward(2*time.Hour + time.Second)
 	if _, err := f.sessionLogin(session); !errors.Is(err, domain.ErrInvalidSession) {
 		t.Fatalf("want ErrInvalidSession, got %v", err)
+	}
+}
+
+func TestDisableUserRevokesEverything(t *testing.T) {
+	f := newFixture(t)
+	admin := f.loginAs(t, testAdminEmail).Session
+	userGrant := f.login(t)
+	tokens, err := f.exchange(userGrant.AuthCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pendingCode := f.login(t).AuthCode
+
+	if err := f.svc.DisableUser(context.Background(), admin, 7); err != nil {
+		t.Fatalf("disable: %v", err)
+	}
+	if v, _ := f.mr.Get("identity://tokens_version://7"); v != "2" {
+		t.Fatalf("redis tokens_version = %q, want 2", v)
+	}
+	if _, err := f.refresh(tokens.RefreshToken); !errors.Is(err, domain.ErrInvalidGrant) {
+		t.Fatalf("refresh after disable: want ErrInvalidGrant, got %v", err)
+	}
+	if _, err := f.exchange(pendingCode); !errors.Is(err, domain.ErrInvalidGrant) {
+		t.Fatalf("pending code after disable: want ErrInvalidGrant, got %v", err)
+	}
+	if _, err := f.sessionLogin(userGrant.Session); !errors.Is(err, domain.ErrInvalidSession) {
+		t.Fatalf("session after disable: want ErrInvalidSession, got %v", err)
+	}
+	if err := f.svc.DisableUser(context.Background(), admin, 7); !errors.Is(err, domain.ErrUserAlreadyDisabled) {
+		t.Fatalf("second disable: want ErrUserAlreadyDisabled, got %v", err)
+	}
+}
+
+func TestDisableUserPermissions(t *testing.T) {
+	f := newFixture(t)
+	root := f.loginAs(t, testAdminEmail).Session
+	admin := f.loginAs(t, testAdmin2Email).Session
+	user := f.login(t).Session
+	ctx := context.Background()
+
+	cases := []struct {
+		name    string
+		session string
+		target  int64
+		want    error
+	}{
+		{"no session", "", 7, domain.ErrInvalidSession},
+		{"regular user", user, 3, domain.ErrForbidden},
+		{"self", root, 1, domain.ErrForbidden},
+		{"admin disables root", admin, 1, domain.ErrForbidden},
+		{"missing target", root, 999, domain.ErrUserNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if err := f.svc.DisableUser(ctx, tc.session, tc.target); !errors.Is(err, tc.want) {
+				t.Fatalf("want %v, got %v", tc.want, err)
+			}
+		})
+	}
+	if err := f.svc.DisableUser(ctx, root, 3); err != nil {
+		t.Fatalf("root disables admin: %v", err)
+	}
+}
+
+func TestRevokeUserTokens(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+	admin := f.loginAs(t, testAdminEmail).Session
+	user := f.login(t).Session
+	tokens, err := f.exchange(f.login(t).AuthCode)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	self, err := f.svc.RevokeUserTokens(ctx, admin, 7)
+	if err != nil || self {
+		t.Fatalf("admin revokes user: self=%v err=%v", self, err)
+	}
+	if _, err := f.refresh(tokens.RefreshToken); !errors.Is(err, domain.ErrInvalidGrant) {
+		t.Fatalf("refresh after revoke: want ErrInvalidGrant, got %v", err)
+	}
+	if _, err := f.sessionLogin(user); !errors.Is(err, domain.ErrInvalidSession) {
+		t.Fatalf("session after revoke: want ErrInvalidSession, got %v", err)
+	}
+	if f.users.byID[7].Status != StatusActive {
+		t.Fatal("revoke must not disable the user")
+	}
+
+	user = f.login(t).Session
+	if _, err := f.svc.RevokeUserTokens(ctx, user, 1); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("user revokes admin: want ErrForbidden, got %v", err)
+	}
+	self, err = f.svc.RevokeUserTokens(ctx, user, 7)
+	if err != nil || !self {
+		t.Fatalf("self revoke: self=%v err=%v", self, err)
+	}
+	if _, err := f.sessionLogin(user); !errors.Is(err, domain.ErrInvalidSession) {
+		t.Fatalf("own session after self revoke: want ErrInvalidSession, got %v", err)
 	}
 }
