@@ -3,14 +3,31 @@ package authredis
 import "github.com/redis/go-redis/v9"
 
 var (
-	// storeCodeScript consumes KEYS[1] only when its value matches ARGV[1].
-	// It returns the deletion count (0 or 1), with comparison and deletion executed atomically.
+	// storeCodeScript consumes KEYS[1] atomically when its value matches ARGV[1], deleting both
+	// the code key and its failed-attempt counter KEYS[2]. When KEYS[1] exists but does not match
+	// ARGV[1], it increments KEYS[2] and destroys both keys once failed attempts reach ARGV[2].
+	// It returns 1 on a match and 0 when absent, expired, or mismatched.
 	storeCodeScript *redis.Script = redis.NewScript(`
 		local value = redis.call("GET", KEYS[1])
-		if value ~= ARGV[1] then
+		if not value then
 			return 0
 		end
-		return redis.call("DEL", KEYS[1])
+		if value == ARGV[1] then
+			redis.call("DEL", KEYS[1], KEYS[2])
+			return 1
+		end
+		local maxAttempts = tonumber(ARGV[2])
+		if maxAttempts and maxAttempts > 0 then
+			local attempts = redis.call("INCR", KEYS[2])
+			local pttl = redis.call("PTTL", KEYS[1])
+			if pttl > 0 then
+				redis.call("PEXPIRE", KEYS[2], pttl)
+			end
+			if attempts >= maxAttempts then
+				redis.call("DEL", KEYS[1], KEYS[2])
+			end
+		end
+		return 0
 	`)
 
 	// tryLockScript sets KEYS[1] to ARGV[1] with a PX TTL of ARGV[2] only when the key is absent.
@@ -28,7 +45,7 @@ var (
 	unlockScript *redis.Script = redis.NewScript(`
 		if redis.call("GET", KEYS[1]) == ARGV[1] then
 			redis.call("DEL", KEYS[1])
-			return 1	
+			return 1
 		else
 			return 0
 		end
