@@ -15,7 +15,8 @@ const (
 	lockFix = "lock"
 )
 
-// Store persists verification codes and operation locks using a caller-owned Redis client.
+// Store persists verification codes, operation locks, and login token records using a
+// caller-owned Redis client.
 type Store struct {
 	redis                *redis.Client
 	serverName           string

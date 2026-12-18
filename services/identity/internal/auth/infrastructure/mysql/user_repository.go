@@ -2,6 +2,7 @@ package authmysql
 
 import (
 	"context"
+	"errors"
 
 	"github.com/zzzz417/acking/services/identity/internal/auth/domain"
 	"gorm.io/gorm"
@@ -28,6 +29,34 @@ func (u *UserRepo) CreateUser(ctx context.Context, user *domain.User) error {
 	var err error
 	err = u.pool.WithContext(ctx).Create(user).Error
 	return err
+}
+
+// FindByEmail returns the first non-deleted user with the supplied email.
+// No match returns nil and domain.ErrUserNotFound; other query errors propagate unchanged.
+func (u *UserRepo) FindByEmail(ctx context.Context, email string) (*domain.User, error) {
+	var user = new(domain.User)
+	err := u.pool.WithContext(ctx).Where("email = ?", email).First(user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, domain.ErrUserNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return user, nil
+}
+
+// FindByID returns the non-deleted user with the supplied ID.
+// No match returns nil and domain.ErrUserNotFound; other query errors propagate unchanged.
+func (u *UserRepo) FindByID(ctx context.Context, id int64) (*domain.User, error) {
+	var user = new(domain.User)
+	err := u.pool.WithContext(ctx).Where("id = ?", id).First(user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, domain.ErrUserNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return user, nil
 }
 
 // CheckExistByEmail returns the number of non-deleted users with the supplied email.

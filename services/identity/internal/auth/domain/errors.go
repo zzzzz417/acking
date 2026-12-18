@@ -16,6 +16,23 @@ var (
 	ErrLockContention = errors.New("lock contention")
 	// ErrIdentifierTypeNotSupported indicates an identifier type other than the supported ones.
 	ErrIdentifierTypeNotSupported = errors.New("identifier type not supported")
+	// ErrClientNotSupported indicates that no active client registration matches the client ID and redirect URI.
+	ErrClientNotSupported = errors.New("client not supported")
+	// ErrUserNotFound indicates that no non-deleted user matches the lookup.
+	ErrUserNotFound = errors.New("user not found")
+	// ErrInvalidCredentials indicates an unknown identifier or a mismatched password.
+	// Both cases share this error so responses do not reveal which identifiers exist.
+	ErrInvalidCredentials = errors.New("invalid credentials")
+	// ErrUserDisabled indicates that the credentials are valid but the user is disabled.
+	ErrUserDisabled = errors.New("user disabled")
+	// ErrInvalidClient indicates that client authentication failed: the client is unknown,
+	// disabled, or the client secret does not match.
+	ErrInvalidClient = errors.New("invalid client")
+	// ErrInvalidGrant indicates that an authorization code or refresh token is unknown, expired,
+	// already used, issued to another client or redirect URI, or revoked by a tokens-version change.
+	ErrInvalidGrant = errors.New("invalid grant")
+	// ErrInvalidSession indicates that a login session is unknown, expired, disabled, or revoked.
+	ErrInvalidSession = errors.New("invalid session")
 
 	// ErrKVNotExists is a legacy missing-record sentinel; the current store uses false, nil.
 	ErrKVNotExists = errors.New("KV does not exists")

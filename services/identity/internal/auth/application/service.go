@@ -13,30 +13,41 @@ import (
 	"go.uber.org/zap"
 )
 
-// Service coordinates user registration and verification-code email submission.
+// Service coordinates registration, verification-code submission, password login,
+// authorization-code exchange, and access-token refresh.
 // Its dependencies remain owned by the caller.
 type Service struct {
-	codes CodeService
-	users userService
-	store redisStore
+	codes   CodeService
+	users   userService
+	clients clientService
+	store   redisStore
+	signer  tokenSigner
 
 	// idGen assigns user identifiers before persistence.
 	idGen *snowflakes.Generator
 	// codeSize is the number of decimal digits copied from server configuration.
 	codeSize uint
 
+	// sessionTTL is the lifetime of login-session records.
+	sessionTTL time.Duration
+	// authCodeTTL is the lifetime of one-time authorization codes.
+	authCodeTTL time.Duration
+
 	defaultLockTimeout time.Duration
 
 	log *zap.Logger
 }
 
-// NewService wires authentication dependencies and copies the verification-code size from cfg.
-// cfg, idGen, codes, store, and users must be non-nil and ready for use.
+// NewService wires authentication dependencies and copies the verification-code size,
+// session lifetime, and authorization-code lifetime from cfg.
+// cfg, idGen, codes, store, users, clients, and signer must be non-nil and ready for use.
 // It does not validate configuration or open or close dependency resources.
 func NewService(
 	codes CodeService,
 	store redisStore,
 	users userService,
+	clients clientService,
+	signer tokenSigner,
 	cfg *config.Server,
 	idGen *snowflakes.Generator,
 	log *zap.Logger,
@@ -45,7 +56,11 @@ func NewService(
 		codes:              codes,
 		store:              store,
 		users:              users,
+		clients:            clients,
+		signer:             signer,
 		codeSize:           cfg.VerifyCodeSize,
+		sessionTTL:         cfg.SessionTimeout,
+		authCodeTTL:        cfg.AuthCodeTimeout,
 		idGen:              idGen,
 		defaultLockTimeout: 10 * time.Second,
 		log:                log,

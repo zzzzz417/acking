@@ -19,6 +19,7 @@ import (
 	authhttp "github.com/zzzz417/acking/services/identity/internal/auth/transport/http"
 	"github.com/zzzz417/acking/services/identity/internal/platform/config"
 	"github.com/zzzz417/acking/services/identity/internal/platform/emailx"
+	"github.com/zzzz417/acking/services/identity/internal/platform/jwtx"
 	"github.com/zzzz417/acking/services/pkg/platform/configx"
 	"github.com/zzzz417/acking/services/pkg/platform/databasex"
 	"github.com/zzzz417/acking/services/pkg/platform/logx"
@@ -98,17 +99,24 @@ func Run() error {
 		return fmt.Errorf("create id generator err: %w", err)
 	}
 
+	signer, err := jwtx.NewSignerFromFile(cfg.Token.PrivateKeyFile, cfg.Token.Issuer)
+	if err != nil {
+		return fmt.Errorf("create token signer err: %w", err)
+	}
+
 	log.Println("create di container start")
 	gin.SetMode(cfg.Server.RunMode)
 	authService := authservice.NewService(
 		authemail.NewEmailStore(emailClient),
 		authredis.NewStore(redisClient, cfg.Redis.ServiceName, cfg.Server.VerifyCodeExpiration),
 		authmysql.NewUserRepo(dbClient.GormDB),
+		authmysql.NewClientRepo(dbClient.GormDB),
+		signer,
 		cfg.Server,
 		idGen,
 		logger,
 	)
-	authHandler := authhttp.NewHandler(authService, logger)
+	authHandler := authhttp.NewHandler(authService, signer, cfg.Server, logger)
 
 	di, err := api.NewContainer(
 		api.WithLogger(logger),

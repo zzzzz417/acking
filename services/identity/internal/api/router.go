@@ -9,8 +9,8 @@ import (
 )
 
 // NewRouter builds the HTTP engine with tracing, access logs, CORS, and compression.
-// It registers the health ping, email-code submission, and registration routes without
-// starting a listener.
+// It registers the health ping, email-code submission, registration, password and session
+// login, token-exchange, token-refresh, and JWKS routes without starting a listener.
 // di, di.Config, di.Logger, and di.Auth must be non-nil and ready for use.
 func NewRouter(di *Container) *gin.Engine {
 	r := gin.New()
@@ -19,10 +19,11 @@ func NewRouter(di *Container) *gin.Engine {
 	r.Use(middleware.AccessLog(di.Logger))
 	r.Use(gin.Recovery())
 	r.Use(cors.New(cors.Config{
-		AllowMethods:  di.Config.AllowedMethods,
-		AllowOrigins:  di.Config.AllowedOrigins,
-		ExposeHeaders: []string{"X-Request-ID"},
-		AllowHeaders:  []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Request-ID"},
+		AllowMethods:     di.Config.AllowedMethods,
+		AllowOrigins:     di.Config.AllowedOrigins,
+		ExposeHeaders:    []string{"X-Request-ID"},
+		AllowHeaders:     []string{"Origin", "Content-Type", "Accept", "Authorization", "X-Request-ID"},
+		AllowCredentials: true,
 	}))
 	r.Use(gzip.Gzip(gzip.DefaultCompression))
 
@@ -44,6 +45,13 @@ func NewRouter(di *Container) *gin.Engine {
 	//sendCode.POST("/sms/register")
 
 	authApi.POST("/register", di.Auth.Register)
+	authApi.POST("/login/password", di.Auth.LoginWithPassword)
+	authApi.POST("/login/session", di.Auth.LoginWithSession)
+
+	tokenApi := authApi.Group("/token")
+	tokenApi.POST("/exchange", di.Auth.ExchangeAuthCode)
+	tokenApi.POST("/refresh", di.Auth.RefreshAccessToken)
+	tokenApi.GET("/jwks", di.Auth.JWKS)
 
 	return r
 }

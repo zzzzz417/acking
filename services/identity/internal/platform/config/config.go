@@ -19,6 +19,8 @@ func NewConfig() *Config {
 type Config struct {
 	// Server configures the public HTTP server.
 	Server *Server `env:",init" envPrefix:"SERVER_"`
+	// Token configures access-token signing.
+	Token *Token `env:",init" envPrefix:"TOKEN_"`
 	// Email configures SMTP delivery and the asynchronous email worker.
 	Email *Email `env:",init" envPrefix:"EMAIL_"`
 	// Redis configures the shared Redis connection.
@@ -50,9 +52,19 @@ type Server struct {
 	AllowedMethods []string `env:"ALLOWED_METHODS" envDefault:"*" validate:"required,dive,oneof=* GET POST PUT PATCH DELETE HEAD OPTIONS CONNECT"`
 	// RunMode selects the Gin runtime mode.
 	RunMode string `env:"RUN_MODE" envDefault:"debug" validate:"required,oneof=debug release"`
-	// SessionTimeout
+	// SessionTimeout is the positive lifetime of the login session record and its cookie.
+	// Login also uses it as a lower bound for the tokens-version record TTL.
 	SessionTimeout time.Duration `env:"SESSION_TIMEOUT" envDefault:"604800s" validate:"required,gt=0"`
-	// AuthCodeTimeout
+	// SessionCookieName is the name of the cookie that carries the login session.
+	SessionCookieName string `env:"SESSION_COOKIE_NAME" envDefault:"identity_session" validate:"required"`
+	// SessionCookieDomain is the session cookie Domain attribute; empty limits the cookie to the response host.
+	SessionCookieDomain string `env:"SESSION_COOKIE_DOMAIN"`
+	// SessionCookiePath is the session cookie Path attribute.
+	SessionCookiePath string `env:"SESSION_COOKIE_PATH" envDefault:"/" validate:"required"`
+	// SessionCookieSecure sets the Secure attribute so browsers send the cookie only over HTTPS.
+	// Disable it only for local HTTP testing.
+	SessionCookieSecure bool `env:"SESSION_COOKIE_SECURE" envDefault:"true"`
+	// AuthCodeTimeout is the positive lifetime of a one-time authorization code.
 	AuthCodeTimeout time.Duration `env:"AUTH_CODE_TIMEOUT" envDefault:"15s" validate:"required,gt=0"`
 	// VerifyCodeExpiration is the positive TTL applied when a verification record is created.
 	VerifyCodeExpiration time.Duration `env:"VERIFY_CODE_EXPIRATION" envDefault:"5m" validate:"required,gt=0"`
@@ -63,6 +75,15 @@ type Server struct {
 	// SnowflakeGeneratorID selects the generator node; configuration requires a positive value.
 	// Generator construction also rejects values above 1023. Concurrent instances need distinct IDs.
 	SnowflakeGeneratorID int64 `env:"SNOWFLAKE_GENERATOR_ID" envDefault:"1" validate:"required,gte=1"`
+}
+
+// Token contains access-token signing settings.
+type Token struct {
+	// Issuer is the JWT iss claim written into every access token.
+	Issuer string `env:"ISSUER" validate:"required"`
+	// PrivateKeyFile is the path of the PEM-encoded RSA private key (PKCS #1 or PKCS #8)
+	// used to sign RS256 access tokens. The file must exist when configuration is validated.
+	PrivateKeyFile string `env:"PRIVATE_KEY_FILE" validate:"required,file"`
 }
 
 // Email contains SMTP connection, sender identity, and background-task settings.

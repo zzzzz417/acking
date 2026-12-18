@@ -33,4 +33,20 @@ var (
 			return 0
 		end
 	`)
+
+	// initTokensVersionScript returns the current tokens version stored in KEYS[1].
+	// When the key is absent it stores ARGV[1] with an EX TTL of ARGV[2] seconds and returns ARGV[1].
+	// When the key exists with a remaining TTL below ARGV[2], the TTL is extended to ARGV[2] so the
+	// version outlives every session and refresh token issued against it.
+	initTokensVersionScript *redis.Script = redis.NewScript(`
+		local value = redis.call("GET", KEYS[1])
+		if not value then
+			redis.call("SET", KEYS[1], ARGV[1], "EX", ARGV[2])
+			return ARGV[1]
+		end
+		if redis.call("TTL", KEYS[1]) < tonumber(ARGV[2]) then
+			redis.call("EXPIRE", KEYS[1], ARGV[2])
+		end
+		return value
+	`)
 )
