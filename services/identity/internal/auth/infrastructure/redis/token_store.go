@@ -139,6 +139,13 @@ func (s *Store) GetRefreshToken(c context.Context, refreshToken string) (*domain
 	return record, true, nil
 }
 
+// DeleteRefreshToken removes the record stored under the SHA-256 hash of refreshToken.
+// A missing token is not an error.
+func (s *Store) DeleteRefreshToken(c context.Context, refreshToken string) error {
+	key := recordKey(s.serverName, refreshTokenPrefix, utils.SHA256Hex(refreshToken))
+	return s.redis.Del(c, key).Err()
+}
+
 // setJSON stores the JSON encoding of value under key with ttl.
 func (s *Store) setJSON(c context.Context, key string, value any, ttl time.Duration) error {
 	data, err := json.Marshal(value)

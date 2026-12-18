@@ -47,6 +47,13 @@ var (
 	ErrClientAlreadyExists = errors.New("client already exists")
 	// ErrRedirectURIExists indicates that the exact redirect URI is already registered for a client.
 	ErrRedirectURIExists = errors.New("redirect uri already exists")
+	// ErrInvalidPassword indicates that a plaintext password fails length constraints (8 to 72 bytes).
+	ErrInvalidPassword = errors.New("invalid password")
+	// ErrInvalidUserInput indicates a malformed email address or display name in a user request.
+	ErrInvalidUserInput = errors.New("invalid user input")
+	// ErrInvalidAccessToken indicates a missing, malformed, expired, or untrusted bearer access token,
+	// or one whose owner no longer exists or is disabled.
+	ErrInvalidAccessToken = errors.New("invalid access token")
 
 	// ErrKVNotExists is a legacy missing-record sentinel; the current store uses false, nil.
 	ErrKVNotExists = errors.New("KV does not exists")

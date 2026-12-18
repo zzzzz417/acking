@@ -39,24 +39,33 @@ func NewRouter(di *Container) *gin.Engine {
 	authApi := api.Group("/auth")
 	sendCode := authApi.Group("/sendCode")
 	sendCode.POST("/email/register", di.Auth.SendRegisterVerifyCode)
-
-	//sendCode.POST("/email/login")
-	//sendCode.POST("/email/password")
-	//sendCode.POST("/sms/register")
+	sendCode.POST("/email/login", di.Auth.SendLoginVerifyCode)
+	sendCode.POST("/email/password", di.Auth.SendResetPasswordVerifyCode)
+	sendCode.POST("/email/change", di.Auth.RequireTrustedOrigin(), di.Auth.SendChangeEmailVerifyCode)
+	// SMS verification routes are reserved for future phone-number support.
 
 	authApi.POST("/register", di.Auth.Register)
 	authApi.POST("/login/password", di.Auth.LoginWithPassword)
+	authApi.POST("/login/code", di.Auth.LoginWithCode)
 	authApi.POST("/login/session", di.Auth.LoginWithSession)
+	authApi.POST("/password/reset", di.Auth.ResetPassword)
 
 	// Self-service routes authenticated by the session cookie.
 	authApi.GET("/me", di.Auth.CurrentUser)
 	sessionApi := authApi.Group("", di.Auth.RequireTrustedOrigin())
+	sessionApi.PATCH("/me", di.Auth.UpdateProfile)
+	sessionApi.POST("/password/change", di.Auth.ChangePassword)
+	sessionApi.POST("/email/change", di.Auth.ChangeEmail)
 	sessionApi.POST("/logout", di.Auth.Logout)
 	sessionApi.POST("/sessions/revoke-all", di.Auth.RevokeOwnTokens)
+
+	// Bearer access-token profile endpoint for resource servers and clients.
+	authApi.GET("/userinfo", di.Auth.UserInfo)
 
 	tokenApi := authApi.Group("/token")
 	tokenApi.POST("/exchange", di.Auth.ExchangeAuthCode)
 	tokenApi.POST("/refresh", di.Auth.RefreshAccessToken)
+	tokenApi.POST("/revoke", di.Auth.RevokeRefreshToken)
 	tokenApi.GET("/jwks", di.Auth.JWKS)
 
 	// Administration routes authenticated by the session cookie. The service layer re-reads the

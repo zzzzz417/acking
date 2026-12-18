@@ -3,6 +3,7 @@ package http
 import (
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 	"github.com/zzzz417/acking/services/identity/internal/auth/domain"
@@ -72,6 +73,53 @@ func (h *Handler) RefreshAccessToken(c *gin.Context) {
 func (h *Handler) JWKS(c *gin.Context) {
 	c.Header("Cache-Control", "public, max-age=300")
 	c.JSON(http.StatusOK, h.signer.JWKS())
+}
+
+// RevokeRefreshToken binds a client backend's token-revocation JSON and deletes one refresh token.
+// It returns 200 on success or when the token is already absent; 400 for invalid input or a token
+// owned by another client; 401 for failed client authentication; and 500 for other errors.
+func (h *Handler) RevokeRefreshToken(c *gin.Context) {
+	var req domain.RevokeTokenRequest
+	var logger = h.traceLog(c)
+	c.Header("Cache-Control", "no-store")
+
+	if err := c.ShouldBindJSON(&req); err != nil {
+		logger.Warn("RevokeRefreshToken", zap.Error(err))
+		status := http.StatusBadRequest
+		c.JSON(status, httpx.ResponseJson(status, "Invalid request body", nil))
+		return
+	}
+
+	err := h.auth.RevokeRefreshToken(c.Request.Context(), &req)
+	status, msg := h.tokenErrorStatus(c, "RevokeRefreshToken", err)
+	c.JSON(status, httpx.ResponseJson(status, msg, nil))
+}
+
+// UserInfo authenticates a Bearer access token from the Authorization header and returns the
+// active user's non-sensitive profile. It returns 200 with the profile, 401 for a missing or
+// invalid access token, and 500 for other errors.
+func (h *Handler) UserInfo(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	token := bearerToken(c.GetHeader("Authorization"))
+	info, err := h.auth.UserInfo(c.Request.Context(), token)
+	switch {
+	case err == nil:
+		c.JSON(http.StatusOK, httpx.ResponseJson(http.StatusOK, "OK", info))
+	case errors.Is(err, domain.ErrInvalidAccessToken):
+		c.JSON(http.StatusUnauthorized, httpx.ResponseJson(http.StatusUnauthorized, "Invalid access token", nil))
+	default:
+		h.traceLog(c).Error("UserInfo", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, httpx.ResponseJson(http.StatusInternalServerError, "Internal Server Error", nil))
+	}
+}
+
+// bearerToken extracts the token from an "Authorization: Bearer <token>" header value.
+func bearerToken(header string) string {
+	fields := strings.Fields(header)
+	if len(fields) != 2 || !strings.EqualFold(fields[0], "Bearer") {
+		return ""
+	}
+	return fields[1]
 }
 
 // tokenErrorStatus maps a token-endpoint service error to an HTTP status and message and logs it.

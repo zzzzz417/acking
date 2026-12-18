@@ -110,3 +110,83 @@ type RefreshAccessTokenResponse struct {
 	// ExpiresIn is the access-token lifetime in seconds.
 	ExpiresIn int64 `json:"expires_in"`
 }
+
+// LoginWithCodeRequest is the JSON body for verification-code login from the central login frontend.
+type LoginWithCodeRequest struct {
+	// Identifier identifies the account and verification record.
+	Identifier string `json:"identifier" binding:"required"`
+	// IdentifierType selects the verification channel; currently only "email" is supported.
+	IdentifierType string `json:"identifier_type" binding:"required"`
+	// VerifyCode is the one-time verification code sent to Identifier.
+	VerifyCode string `json:"verify_code" binding:"required"`
+	// ClientID is the public identifier of the client that started the login.
+	ClientID string `json:"client_id" binding:"required"`
+	// RedirectURI must exactly match an active redirect URI registered for ClientID.
+	RedirectURI string `json:"redirect_uri" binding:"required"`
+}
+
+// ResetPasswordRequest is the JSON body for resetting a forgotten password with a verification code.
+type ResetPasswordRequest struct {
+	// Identifier identifies the account and verification record.
+	Identifier string `json:"identifier" binding:"required"`
+	// IdentifierType selects the verification channel; currently only "email" is supported.
+	IdentifierType string `json:"identifier_type" binding:"required"`
+	// VerifyCode is the one-time verification code sent to Identifier.
+	VerifyCode string `json:"verify_code" binding:"required"`
+	// NewPassword is the replacement plaintext password, constrained to 8 to 72 bytes.
+	NewPassword string `json:"new_password" binding:"required"`
+}
+
+// UpdateProfileRequest is the JSON body for updating the authenticated user's profile.
+type UpdateProfileRequest struct {
+	// UserName is the replacement display name (1 to 32 runes after trimming whitespace).
+	UserName string `json:"user_name" binding:"required"`
+}
+
+// ChangePasswordRequest is the JSON body for changing the authenticated user's password.
+type ChangePasswordRequest struct {
+	// OldPassword is the caller's current plaintext password.
+	OldPassword string `json:"old_password" binding:"required"`
+	// NewPassword is the replacement plaintext password, constrained to 8 to 72 bytes.
+	NewPassword string `json:"new_password" binding:"required"`
+}
+
+// SendChangeEmailCodeRequest is the JSON body for requesting an email-change verification code.
+type SendChangeEmailCodeRequest struct {
+	// NewEmail is the destination email address to verify.
+	NewEmail string `json:"new_email" binding:"required"`
+}
+
+// ChangeEmailRequest is the JSON body for replacing the authenticated user's email address.
+type ChangeEmailRequest struct {
+	// Password is the caller's current plaintext password for re-authentication.
+	Password string `json:"password" binding:"required"`
+	// NewEmail is the verified replacement email address.
+	NewEmail string `json:"new_email" binding:"required"`
+	// VerifyCode is the one-time verification code sent to NewEmail.
+	VerifyCode string `json:"verify_code" binding:"required"`
+}
+
+// RevokeTokenRequest is the JSON body a client backend sends to revoke one refresh token.
+type RevokeTokenRequest struct {
+	// ClientID is the public client identifier that owns RefreshToken.
+	ClientID string `json:"client_id" binding:"required"`
+	// ClientSecret is the client's shared secret.
+	ClientSecret string `json:"client_secret" binding:"required"`
+	// RefreshToken is the opaque refresh token to revoke.
+	RefreshToken string `json:"refresh_token" binding:"required"`
+}
+
+// UserInfoResponse carries the non-sensitive user profile returned for a valid bearer access token.
+type UserInfoResponse struct {
+	// ID is the user's unique identifier, encoded as a JSON string to preserve 64-bit precision.
+	ID int64 `json:"id,string"`
+	// Email is the user's verified email address.
+	Email string `json:"email"`
+	// UserName is the user's display name.
+	UserName string `json:"user_name"`
+	// Status is 1 for active and 2 for disabled.
+	Status int8 `json:"status"`
+	// Role is 1 for root admin, 2 for regular user, and 3 for admin.
+	Role int8 `json:"role"`
+}
