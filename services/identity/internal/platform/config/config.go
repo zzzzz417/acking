@@ -14,6 +14,8 @@ func NewConfig() *Config {
 }
 
 // Config contains all runtime configuration for the identity service.
+// Environment parsing allocates its nested sections and applies envDefault values;
+// direct struct construction does not populate those defaults.
 type Config struct {
 	// Server configures the public HTTP server.
 	Server *Server `env:",init" envPrefix:"SERVER_"`
@@ -52,7 +54,7 @@ type Server struct {
 	SessionTimeout time.Duration `env:"SESSION_TIMEOUT" envDefault:"604800s" validate:"required,gt=0"`
 	// AuthCodeTimeout
 	AuthCodeTimeout time.Duration `env:"AUTH_CODE_TIMEOUT" envDefault:"15s" validate:"required,gt=0"`
-	// VerifyCodeExpiration
+	// VerifyCodeExpiration is the positive TTL applied when a verification record is created.
 	VerifyCodeExpiration time.Duration `env:"VERIFY_CODE_EXPIRATION" envDefault:"5m" validate:"required,gt=0"`
 }
 
@@ -79,10 +81,10 @@ type Email struct {
 
 	// MaxRetryCount is the maximum number of retries after the initial delivery attempt.
 	MaxRetryCount int `env:"MAX_RETRY_COUNT" envDefault:"3" validate:"gte=0"`
-	// TaskTimeout limits how long a single email delivery task may run.
+	// TaskTimeout limits how long one email delivery task attempt may run.
 	TaskTimeout time.Duration `env:"TASK_TIMEOUT" envDefault:"40s" validate:"gt=0"`
 	// WorkerShutdownTimeout limits how long shutdown waits for active email tasks to finish.
 	WorkerShutdownTimeout time.Duration `env:"WORKER_SHUTDOWN_TIMEOUT" envDefault:"1m" validate:"gt=0"`
-	// WorkerConcurrency
+	// WorkerConcurrency limits the number of email tasks processed concurrently by this worker.
 	WorkerConcurrency int `env:"WORKER_CONCURRENCY" envDefault:"10" validate:"gt=0"`
 }

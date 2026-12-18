@@ -23,10 +23,12 @@ func main() {
 	}
 }
 
+// run executes the migration CLI using args, including the executable name.
 func run(ctx context.Context, args []string) error {
 	return newCommand().Run(ctx, args)
 }
 
+// newCommand builds the CLI without loading environment files or opening a database.
 func newCommand() *cli.Command {
 	return &cli.Command{
 		Name:  "migrate",
@@ -190,6 +192,8 @@ func runMigration(ctx context.Context, cmd *cli.Command, action func(*databasex.
 	return writeMigrationResult(cmd.Writer, withMigrator(ctx, cmd.String("env-file"), action))
 }
 
+// writeMigrationResult prints done for success or none for an exact ErrNoChange sentinel.
+// Other errors pass through without success output, including joined cleanup failures.
 func writeMigrationResult(output io.Writer, err error) error {
 	message := "done"
 	switch err {
@@ -205,6 +209,8 @@ func writeMigrationResult(output io.Writer, err error) error {
 	return err
 }
 
+// stepsAction validates a non-zero step count before initializing the migrator.
+// Negative counts roll back migrations; partial progress is possible if too few are available.
 func stepsAction(ctx context.Context, cmd *cli.Command) error {
 	if cmd.Args().Len() != 1 {
 		return fmt.Errorf("steps requires exactly one non-zero integer; use steps -- -N to roll back")
@@ -219,6 +225,8 @@ func stepsAction(ctx context.Context, cmd *cli.Command) error {
 	})
 }
 
+// statusAction prints current and embedded migration versions and the database dirty flag.
+// A dirty schema is reported as status data rather than treated as an execution error.
 func statusAction(ctx context.Context, cmd *cli.Command) error {
 	latest, err := migrations.LatestVersion()
 	if err != nil {
@@ -237,6 +245,8 @@ func statusAction(ctx context.Context, cmd *cli.Command) error {
 	})
 }
 
+// versionAction prints the recorded migration version or none for an unapplied database.
+// A dirty version returns an error without printing a version.
 func versionAction(ctx context.Context, cmd *cli.Command) error {
 	return withMigrator(ctx, cmd.String("env-file"), func(m *databasex.Migrator) error {
 		version, dirty, err := m.Version()

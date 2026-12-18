@@ -11,17 +11,26 @@ import (
 	"go.uber.org/zap"
 )
 
+// Container holds dependencies borrowed by the HTTP router and handlers.
+// It does not own or close any client, worker, or logger.
 type Container struct {
-	Redis  *redis.Client
-	Mysql  *databasex.Client
+	// Redis is an optional shared client retained for handlers that need direct access.
+	Redis *redis.Client
+	// Mysql is an optional database client whose connection pool remains caller-owned.
+	Mysql *databasex.Client
+	// Logger records HTTP access and handler events.
 	Logger *zap.Logger
+	// Mailer is an optional running email worker and task-submission client.
 	Mailer *emailx.Mailer
+	// Config supplies HTTP middleware and server settings.
 	Config *config.Server
 
-	// handler
+	// Auth handles the authentication routes registered by NewRouter.
 	Auth *auth.Handler
 }
 
+// NewContainer applies non-nil options in order and stops at the first option error.
+// It skips nil options and does not verify that all router dependencies are populated.
 func NewContainer(opts ...Option) (*Container, error) {
 	var err error
 	var c *Container = new(Container)
@@ -38,8 +47,10 @@ func NewContainer(opts ...Option) (*Container, error) {
 	return c, err
 }
 
+// Option populates a container dependency and may reject its supplied value.
 type Option func(*Container) error
 
+// WithRedisClient returns an option that rejects nil and borrows r.
 func WithRedisClient(r *redis.Client) Option {
 	return func(c *Container) error {
 		if r == nil {
@@ -50,6 +61,7 @@ func WithRedisClient(r *redis.Client) Option {
 	}
 }
 
+// WithLogger returns an option that rejects nil and borrows l.
 func WithLogger(l *zap.Logger) Option {
 	return func(c *Container) error {
 		if l == nil {
@@ -60,6 +72,7 @@ func WithLogger(l *zap.Logger) Option {
 	}
 }
 
+// WithMailer returns an option that rejects nil and borrows the running mailer m.
 func WithMailer(m *emailx.Mailer) Option {
 	return func(c *Container) error {
 		if m == nil {
@@ -70,6 +83,7 @@ func WithMailer(m *emailx.Mailer) Option {
 	}
 }
 
+// WithDatabase returns an option that rejects nil and borrows db without owning its pool.
 func WithDatabase(db *databasex.Client) Option {
 	return func(c *Container) error {
 		if db == nil {
@@ -80,6 +94,7 @@ func WithDatabase(db *databasex.Client) Option {
 	}
 }
 
+// WithConfig returns an option that rejects nil and retains cfg without validating its fields.
 func WithConfig(cfg *config.Server) Option {
 	return func(c *Container) error {
 		if cfg == nil {
@@ -90,6 +105,7 @@ func WithConfig(cfg *config.Server) Option {
 	}
 }
 
+// WithAuthHandler returns an option that rejects nil and retains the authentication handler.
 func WithAuthHandler(auth *auth.Handler) Option {
 	return func(c *Container) error {
 		if auth == nil {

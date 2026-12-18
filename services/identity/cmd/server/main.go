@@ -32,6 +32,9 @@ func main() {
 }
 
 // Run initializes application dependencies, serves HTTP requests, and shuts down gracefully.
+// It loads the optional .env file, starts the email worker, and owns the clients it creates.
+// SIGINT and SIGTERM trigger HTTP shutdown using the configured timeout, followed by cleanup.
+// Database schema changes belong to the separate migration command.
 func Run() error {
 	log.Println("load config start")
 	cfg := config.NewConfig()

@@ -15,6 +15,7 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 )
 
+// TestHelpDoesNotLoadConfiguration verifies that help bypasses environment-file parsing.
 func TestHelpDoesNotLoadConfiguration(t *testing.T) {
 	envFile := invalidEnvFile(t)
 	for _, args := range [][]string{
@@ -37,6 +38,7 @@ func TestHelpDoesNotLoadConfiguration(t *testing.T) {
 	}
 }
 
+// TestInvalidArgumentsFailBeforeConfiguration verifies argument rejection before configuration.
 func TestInvalidArgumentsFailBeforeConfiguration(t *testing.T) {
 	envFile := invalidEnvFile(t)
 	tests := []struct {
@@ -66,6 +68,7 @@ func TestInvalidArgumentsFailBeforeConfiguration(t *testing.T) {
 	}
 }
 
+// TestActionsPropagateConfigurationErrors checks configuration errors for each migration action.
 func TestActionsPropagateConfigurationErrors(t *testing.T) {
 	envFile := invalidEnvFile(t)
 	for _, args := range [][]string{
@@ -85,6 +88,7 @@ func TestActionsPropagateConfigurationErrors(t *testing.T) {
 	}
 }
 
+// TestDefaultEnvFileIsLoaded checks the default environment path relative to the working directory.
 func TestDefaultEnvFileIsLoaded(t *testing.T) {
 	envFile := invalidEnvFile(t)
 	t.Chdir(filepath.Dir(envFile))
@@ -93,6 +97,7 @@ func TestDefaultEnvFileIsLoaded(t *testing.T) {
 	}
 }
 
+// TestMigrationResultDoesNotHideFailures verifies that no-op handling preserves other failures.
 func TestMigrationResultDoesNotHideFailures(t *testing.T) {
 	operationErr := errors.New("migration failed")
 	cleanupErr := errors.New("close failed")
@@ -124,6 +129,7 @@ func TestMigrationResultDoesNotHideFailures(t *testing.T) {
 	}
 }
 
+// invalidEnvFile creates an isolated malformed .env file for configuration-error checks.
 func invalidEnvFile(t *testing.T) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), ".env")
