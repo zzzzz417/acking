@@ -8,6 +8,10 @@ import (
 	"github.com/zzzz417/acking/services/pkg/platform/httpx/middleware"
 )
 
+// NewRouter builds the HTTP engine with tracing, access logs, CORS, and compression.
+// It registers the health ping, email-code submission, and registration routes without
+// starting a listener.
+// di, di.Config, di.Logger, and di.Auth must be non-nil and ready for use.
 func NewRouter(di *Container) *gin.Engine {
 	r := gin.New()
 	r.Use(requestid.New())
@@ -32,7 +36,14 @@ func NewRouter(di *Container) *gin.Engine {
 	})
 
 	authApi := api.Group("/auth")
-	authApi.POST("/sending/email", di.Auth.SendEmailVerifyCode)
+	sendCode := authApi.Group("/sendCode")
+	sendCode.POST("/email/register", di.Auth.SendRegisterVerifyCode)
+
+	//sendCode.POST("/email/login")
+	//sendCode.POST("/email/password")
+	//sendCode.POST("/sms/register")
+
+	authApi.POST("/register", di.Auth.Register)
 
 	return r
 }

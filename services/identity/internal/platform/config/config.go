@@ -56,6 +56,13 @@ type Server struct {
 	AuthCodeTimeout time.Duration `env:"AUTH_CODE_TIMEOUT" envDefault:"15s" validate:"required,gt=0"`
 	// VerifyCodeExpiration is the positive TTL applied when a verification record is created.
 	VerifyCodeExpiration time.Duration `env:"VERIFY_CODE_EXPIRATION" envDefault:"5m" validate:"required,gt=0"`
+
+	// VerifyCodeSize is the positive number of decimal digits generated for an email code.
+	VerifyCodeSize uint `env:"VERIFY_CODE_SIZE" envDefault:"6" validate:"required,gte=1"`
+
+	// SnowflakeGeneratorID selects the generator node; configuration requires a positive value.
+	// Generator construction also rejects values above 1023. Concurrent instances need distinct IDs.
+	SnowflakeGeneratorID int64 `env:"SNOWFLAKE_GENERATOR_ID" envDefault:"1" validate:"required,gte=1"`
 }
 
 // Email contains SMTP connection, sender identity, and background-task settings.

@@ -14,6 +14,7 @@ import (
 	"github.com/zzzz417/acking/services/identity/internal/api"
 	authservice "github.com/zzzz417/acking/services/identity/internal/auth/application"
 	authemail "github.com/zzzz417/acking/services/identity/internal/auth/infrastructure/email"
+	authmysql "github.com/zzzz417/acking/services/identity/internal/auth/infrastructure/mysql"
 	authredis "github.com/zzzz417/acking/services/identity/internal/auth/infrastructure/redis"
 	authhttp "github.com/zzzz417/acking/services/identity/internal/auth/transport/http"
 	"github.com/zzzz417/acking/services/identity/internal/platform/config"
@@ -22,6 +23,7 @@ import (
 	"github.com/zzzz417/acking/services/pkg/platform/databasex"
 	"github.com/zzzz417/acking/services/pkg/platform/logx"
 	"github.com/zzzz417/acking/services/pkg/platform/redisx"
+	"github.com/zzzz417/acking/services/pkg/snowflakes"
 )
 
 func main() {
@@ -91,19 +93,25 @@ func Run() error {
 		}
 	}()
 
+	idGen, err := snowflakes.New(cfg.Server.SnowflakeGeneratorID)
+	if err != nil {
+		return fmt.Errorf("create id generator err: %w", err)
+	}
+
 	log.Println("create di container start")
 	gin.SetMode(cfg.Server.RunMode)
 	authService := authservice.NewService(
 		authemail.NewEmailStore(emailClient),
 		authredis.NewStore(redisClient, cfg.Redis.ServiceName, cfg.Server.VerifyCodeExpiration),
+		authmysql.NewUserRepo(dbClient.GormDB),
+		cfg.Server,
+		idGen,
+		logger,
 	)
 	authHandler := authhttp.NewHandler(authService, logger)
 
 	di, err := api.NewContainer(
 		api.WithLogger(logger),
-		//api.WithRedisClient(redisClient),
-		//api.WithDatabase(dbClient),
-		//api.WithMailer(emailClient),
 		api.WithConfig(cfg.Server),
 		api.WithAuthHandler(authHandler),
 	)

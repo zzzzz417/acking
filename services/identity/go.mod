@@ -14,6 +14,7 @@ require (
 	github.com/wneessen/go-mail v0.8.2
 	github.com/zzzz417/acking/services/pkg v0.0.0-00010101000000-000000000000
 	go.uber.org/zap v1.28.0
+	gorm.io/gorm v1.31.2
 )
 
 require (
@@ -60,7 +61,6 @@ require (
 	golang.org/x/time v0.15.0 // indirect
 	google.golang.org/protobuf v1.36.11 // indirect
 	gorm.io/driver/mysql v1.6.0 // indirect
-	gorm.io/gorm v1.31.2 // indirect
 )
 
 replace github.com/zzzz417/acking/services/pkg => ../pkg
