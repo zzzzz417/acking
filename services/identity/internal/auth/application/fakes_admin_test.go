@@ -161,6 +161,35 @@ func (f *fakeClients) DeleteAdminRedirectURI(_ context.Context, clientID string,
 	return nil
 }
 
+func (f *fakeClients) GetAdminClient(_ context.Context, clientID string) (*domain.AdminClient, error) {
+	if clientID != f.client.ClientID {
+		return nil, domain.ErrClientNotSupported
+	}
+	return &domain.AdminClient{
+		ID:           f.client.ID,
+		ClientID:     f.client.ClientID,
+		Status:       f.client.Status,
+		RedirectURIs: []domain.ClientRedirectUri{f.redirect},
+	}, nil
+}
+
+func (f *fakeClients) UpdateAdminRedirectURI(_ context.Context, clientID string, uriID int64, updates map[string]any) (*domain.ClientRedirectUri, error) {
+	if clientID != f.client.ClientID || uriID != f.redirect.ID {
+		return nil, domain.ErrClientNotSupported
+	}
+	if v, ok := updates["status"].(int8); ok {
+		f.redirect.Status = v
+	}
+	if v, ok := updates["access_token_expire_sec"].(int64); ok {
+		f.redirect.AccessTokenExpireSec = v
+	}
+	if v, ok := updates["refresh_token_expire_sec"].(int64); ok {
+		f.redirect.RefreshTokenExpireSec = v
+	}
+	cp := f.redirect
+	return &cp, nil
+}
+
 type fakeAudit struct {
 	events []domain.AdminAuditRecord
 }
@@ -173,6 +202,32 @@ func (f *fakeAudit) Create(_ context.Context, event *domain.AdminAuditRecord) er
 	}
 	f.events = append(f.events, cp)
 	return nil
+}
+
+func (f *fakeAudit) List(_ context.Context, filter domain.AdminAuditFilter) ([]domain.AdminAuditRecord, int64, error) {
+	matched := make([]domain.AdminAuditRecord, 0, len(f.events))
+	for i := len(f.events) - 1; i >= 0; i-- {
+		e := f.events[i]
+		if filter.ActorUserID > 0 && e.ActorUserID != filter.ActorUserID {
+			continue
+		}
+		if filter.Action != "" && e.Action != filter.Action {
+			continue
+		}
+		if filter.Target != "" && e.Target != filter.Target {
+			continue
+		}
+		if filter.From != nil && e.CreatedAt.Before(*filter.From) {
+			continue
+		}
+		if filter.To != nil && e.CreatedAt.After(*filter.To) {
+			continue
+		}
+		matched = append(matched, e)
+	}
+	start := min((filter.Page-1)*filter.PageSize, len(matched))
+	end := min(start+filter.PageSize, len(matched))
+	return matched[start:end], int64(len(matched)), nil
 }
 
 func (f *fakeAudit) actions() []string {

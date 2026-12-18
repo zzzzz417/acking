@@ -118,6 +118,47 @@ type CreateRedirectURIRequestBody struct {
 	RefreshTokenExpireSec int64 `json:"refresh_token_expire_sec" binding:"gte=0,lte=31536000"`
 }
 
+// UpdateRedirectURIRequest is the JSON body for partially updating one redirect URI registration.
+// At least one field must be non-nil.
+type UpdateRedirectURIRequest struct {
+	// Status is 1 for active or 2 for disabled when provided.
+	Status *int8 `json:"status" binding:"omitempty,oneof=1 2"`
+	// AccessTokenExpireSec is the positive access-token lifetime in seconds when provided.
+	AccessTokenExpireSec *int64 `json:"access_token_expire_sec" binding:"omitempty,gte=1,lte=86400"`
+	// RefreshTokenExpireSec is the positive refresh-token lifetime in seconds when provided.
+	RefreshTokenExpireSec *int64 `json:"refresh_token_expire_sec" binding:"omitempty,gte=1,lte=31536000"`
+}
+
+// AdminAuditFilter selects administrative audit events for a paginated listing.
+type AdminAuditFilter struct {
+	// ActorUserID filters by the acting administrator's ID when positive.
+	ActorUserID int64
+	// Action filters by exact audit action name when non-empty.
+	Action string
+	// Target filters by exact target identifier when non-empty.
+	Target string
+	// From is an optional inclusive lower bound on created_at.
+	From *time.Time
+	// To is an optional inclusive upper bound on created_at.
+	To *time.Time
+	// Page is the one-based page number.
+	Page int
+	// PageSize is the maximum number of returned records.
+	PageSize int
+}
+
+// AdminAuditPage contains one page of audit events and the total count matching the filters.
+type AdminAuditPage struct {
+	// Items contains the audit records in this page, ordered newest first.
+	Items []AdminAuditRecord `json:"items"`
+	// Page is the one-based page number.
+	Page int `json:"page"`
+	// PageSize is the maximum number of records in this page.
+	PageSize int `json:"page_size"`
+	// Total is the total number of records matching the filters.
+	Total int64 `json:"total"`
+}
+
 // AdminAuditRecord represents one sensitive administrative operation.
 type AdminAuditRecord struct {
 	// ID is the audit event's database identifier.

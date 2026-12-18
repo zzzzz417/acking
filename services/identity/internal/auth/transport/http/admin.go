@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/zzzz417/acking/services/identity/internal/auth/domain"
@@ -213,6 +214,73 @@ func (h *Handler) DeleteRedirectURI(c *gin.Context) {
 	c.JSON(status, httpx.ResponseJson(status, msg, nil))
 }
 
+// GetClient returns one client and all of its non-deleted redirect URI registrations.
+// Only root administrators may call it.
+func (h *Handler) GetClient(c *gin.Context) {
+	client, err := h.auth.GetClient(c.Request.Context(), h.sessionCookie(c), c.Param("client_id"))
+	status, msg := h.adminErrorStatus(c, "GetClient", err)
+	if err != nil {
+		c.JSON(status, httpx.ResponseJson(status, msg, nil))
+		return
+	}
+	c.JSON(status, httpx.ResponseJson(status, msg, client))
+}
+
+// UpdateRedirectURI partially updates the status or token lifetimes of the redirect URI named by
+// :uri_id under :client_id. Only root administrators may call it.
+func (h *Handler) UpdateRedirectURI(c *gin.Context) {
+	uriID, err := strconv.ParseInt(c.Param("uri_id"), 10, 64)
+	if err != nil || uriID <= 0 {
+		status := http.StatusBadRequest
+		c.JSON(status, httpx.ResponseJson(status, "Invalid redirect uri id", nil))
+		return
+	}
+	var req domain.UpdateRedirectURIRequest
+	if !h.bindJSON(c, "UpdateRedirectURI", &req) {
+		return
+	}
+	updated, err := h.auth.UpdateRedirectURI(c.Request.Context(), h.sessionCookie(c), c.Param("client_id"), uriID, &req)
+	status, msg := h.adminErrorStatus(c, "UpdateRedirectURI", err)
+	if err != nil {
+		c.JSON(status, httpx.ResponseJson(status, msg, nil))
+		return
+	}
+	c.JSON(status, httpx.ResponseJson(status, msg, updated))
+}
+
+// ListAuditLogs returns a filtered page of administrative audit events ordered newest first.
+// Query parameters are actor_user_id, action, target, from, to (RFC3339), page, and page_size.
+// Only root administrators may call it.
+func (h *Handler) ListAuditLogs(c *gin.Context) {
+	filter := domain.AdminAuditFilter{
+		Action: c.Query("action"),
+		Target: c.Query("target"),
+	}
+	var ok bool
+	if filter.ActorUserID, ok = queryInt64(c, "actor_user_id"); !ok {
+		return
+	}
+	if filter.From, ok = queryTime(c, "from"); !ok {
+		return
+	}
+	if filter.To, ok = queryTime(c, "to"); !ok {
+		return
+	}
+	if filter.Page, ok = queryInt(c, "page"); !ok {
+		return
+	}
+	if filter.PageSize, ok = queryInt(c, "page_size"); !ok {
+		return
+	}
+	page, err := h.auth.ListAuditLogs(c.Request.Context(), h.sessionCookie(c), filter)
+	status, msg := h.adminErrorStatus(c, "ListAuditLogs", err)
+	if err != nil {
+		c.JSON(status, httpx.ResponseJson(status, msg, nil))
+		return
+	}
+	c.JSON(status, httpx.ResponseJson(status, msg, page))
+}
+
 // userMutation parses the :id path parameter, runs op with the caller's session cookie, logs a
 // successful change, and writes the response envelope.
 func (h *Handler) userMutation(c *gin.Context, name string, op func(session string, id int64) error) {
@@ -281,6 +349,38 @@ func queryInt(c *gin.Context, key string) (int, bool) {
 		return 0, false
 	}
 	return v, true
+}
+
+// queryInt64 parses an optional non-negative 64-bit integer query parameter; absent means zero.
+// On failure it writes a 400 response and returns false.
+func queryInt64(c *gin.Context, key string) (int64, bool) {
+	raw := c.Query(key)
+	if raw == "" {
+		return 0, true
+	}
+	v, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || v < 0 {
+		status := http.StatusBadRequest
+		c.JSON(status, httpx.ResponseJson(status, "Invalid "+key, nil))
+		return 0, false
+	}
+	return v, true
+}
+
+// queryTime parses an optional RFC3339 timestamp query parameter; absent means nil.
+// On failure it writes a 400 response and returns false.
+func queryTime(c *gin.Context, key string) (*time.Time, bool) {
+	raw := c.Query(key)
+	if raw == "" {
+		return nil, true
+	}
+	t, err := time.Parse(time.RFC3339, raw)
+	if err != nil {
+		status := http.StatusBadRequest
+		c.JSON(status, httpx.ResponseJson(status, "Invalid "+key, nil))
+		return nil, false
+	}
+	return &t, true
 }
 
 // adminErrorStatus maps a session or administration service error to an HTTP status and message

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/zzzz417/acking/services/identity/internal/auth/domain"
 )
@@ -230,5 +231,67 @@ func TestRevokeRefreshTokenAndUserInfo(t *testing.T) {
 	f.users.byID[7].Status = StatusDisabled
 	if _, err := f.svc.UserInfo(ctx, tokens.AccessToken); !errors.Is(err, domain.ErrInvalidAccessToken) {
 		t.Fatalf("disabled userinfo: want ErrInvalidAccessToken, got %v", err)
+	}
+}
+
+func TestAdminClientDetailUpdateRedirectAndAuditLogs(t *testing.T) {
+	f := newFixture(t)
+	ctx := context.Background()
+
+	rootSession := f.loginAs(t, testAdminEmail).Session
+	adminSession := f.loginAs(t, testAdmin2Email).Session
+
+	// Non-root admin is forbidden from client detail, redirect update, and audit logs.
+	if _, err := f.svc.GetClient(ctx, adminSession, testClientID); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("admin GetClient: want ErrForbidden, got %v", err)
+	}
+	if _, err := f.svc.ListAuditLogs(ctx, adminSession, domain.AdminAuditFilter{}); !errors.Is(err, domain.ErrForbidden) {
+		t.Fatalf("admin ListAuditLogs: want ErrForbidden, got %v", err)
+	}
+
+	// Root can fetch client detail.
+	client, err := f.svc.GetClient(ctx, rootSession, testClientID)
+	if err != nil {
+		t.Fatalf("GetClient: %v", err)
+	}
+	if client.ClientID != testClientID || len(client.RedirectURIs) != 1 {
+		t.Fatalf("unexpected client detail: %+v", client)
+	}
+
+	// Empty UpdateRedirectURI rejected.
+	if _, err := f.svc.UpdateRedirectURI(ctx, rootSession, testClientID, 10, &domain.UpdateRedirectURIRequest{}); !errors.Is(err, domain.ErrInvalidAdminInput) {
+		t.Fatalf("empty update: want ErrInvalidAdminInput, got %v", err)
+	}
+
+	statusDisabled := int8(2)
+	accessTTL := int64(900)
+	updated, err := f.svc.UpdateRedirectURI(ctx, rootSession, testClientID, 10, &domain.UpdateRedirectURIRequest{
+		Status:               &statusDisabled,
+		AccessTokenExpireSec: &accessTTL,
+	})
+	if err != nil {
+		t.Fatalf("UpdateRedirectURI: %v", err)
+	}
+	if updated.Status != 2 || updated.AccessTokenExpireSec != 900 {
+		t.Fatalf("unexpected updated redirect uri: %+v", updated)
+	}
+
+	// Audit log query returns the mutation event.
+	page, err := f.svc.ListAuditLogs(ctx, rootSession, domain.AdminAuditFilter{
+		Action: "client.redirect_uri.update",
+		Target: testClientID,
+	})
+	if err != nil {
+		t.Fatalf("ListAuditLogs: %v", err)
+	}
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].ActorUserID != 1 {
+		t.Fatalf("unexpected audit page: %+v", page)
+	}
+
+	// Invalid time range rejected.
+	from := time.Now()
+	to := from.Add(-time.Minute)
+	if _, err := f.svc.ListAuditLogs(ctx, rootSession, domain.AdminAuditFilter{From: &from, To: &to}); !errors.Is(err, domain.ErrInvalidAdminFilter) {
+		t.Fatalf("inverted time range: want ErrInvalidAdminFilter, got %v", err)
 	}
 }

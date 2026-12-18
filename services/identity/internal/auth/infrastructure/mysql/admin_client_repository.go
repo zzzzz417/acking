@@ -138,3 +138,45 @@ func (c *ClientRepo) DeleteAdminRedirectURI(ctx context.Context, clientID string
 	}
 	return nil
 }
+
+// GetAdminClient returns one non-deleted client and all of its non-deleted redirect URI registrations,
+// including disabled ones. No match returns domain.ErrClientNotSupported.
+func (c *ClientRepo) GetAdminClient(ctx context.Context, clientID string) (*domain.AdminClient, error) {
+	var client domain.Client
+	if err := c.pool.WithContext(ctx).Where("client_id = ?", clientID).First(&client).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, domain.ErrClientNotSupported
+	} else if err != nil {
+		return nil, err
+	}
+	uris := make([]domain.ClientRedirectUri, 0)
+	if err := c.pool.WithContext(ctx).Where("client_record_id = ?", client.ID).
+		Order("id ASC").Find(&uris).Error; err != nil {
+		return nil, err
+	}
+	return &domain.AdminClient{
+		ID: client.ID, ClientID: client.ClientID, Status: client.Status,
+		RedirectURIs: uris, CreatedAt: client.CreatedAt, UpdatedAt: client.UpdatedAt,
+	}, nil
+}
+
+// UpdateAdminRedirectURI updates fields on a non-deleted redirect URI under clientID and returns
+// the updated registration. A missing client or URI returns domain.ErrClientNotSupported.
+func (c *ClientRepo) UpdateAdminRedirectURI(ctx context.Context, clientID string, uriID int64, updates map[string]any) (*domain.ClientRedirectUri, error) {
+	var updated domain.ClientRedirectUri
+	err := c.pool.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var existing domain.ClientRedirectUri
+		if err := tx.Where("client_id = ? AND id = ?", clientID, uriID).First(&existing).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+			return domain.ErrClientNotSupported
+		} else if err != nil {
+			return err
+		}
+		if err := tx.Model(&existing).Updates(updates).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ?", existing.ID).First(&updated).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
+}

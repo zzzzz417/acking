@@ -53,6 +53,8 @@ type clientService interface {
 	FindByClientID(ctx context.Context, clientID string) (*domain.Client, error)
 	// ListAdminClients returns all clients and their active redirect URI registrations.
 	ListAdminClients(ctx context.Context) ([]domain.AdminClient, error)
+	// GetAdminClient returns one client and all of its non-deleted redirect URI registrations.
+	GetAdminClient(ctx context.Context, clientID string) (*domain.AdminClient, error)
 	// CreateAdminClient creates the client and redirect URI registrations in one transaction.
 	CreateAdminClient(ctx context.Context, client *domain.Client, uris []domain.ClientRedirectUri) error
 	// SetAdminClientStatus sets a client's active or disabled status.
@@ -61,14 +63,18 @@ type clientService interface {
 	RotateAdminClientSecret(ctx context.Context, clientID string, secretHash string) error
 	// AddAdminRedirectURI inserts or reactivates an exact redirect URI for clientID.
 	AddAdminRedirectURI(ctx context.Context, clientID string, uri *domain.ClientRedirectUri) error
+	// UpdateAdminRedirectURI updates fields on a non-deleted redirect URI under clientID.
+	UpdateAdminRedirectURI(ctx context.Context, clientID string, uriID int64, updates map[string]any) (*domain.ClientRedirectUri, error)
 	// DeleteAdminRedirectURI soft-deletes uriID under clientID.
 	DeleteAdminRedirectURI(ctx context.Context, clientID string, uriID int64) error
 }
 
-// auditWriter stores redacted audit events for administrative mutations.
+// auditWriter stores and queries redacted audit events for administrative mutations.
 type auditWriter interface {
 	// Create persists one audit event.
 	Create(ctx context.Context, event *domain.AdminAuditRecord) error
+	// List returns a filtered page of audit events ordered newest first and the total count.
+	List(ctx context.Context, filter domain.AdminAuditFilter) ([]domain.AdminAuditRecord, int64, error)
 }
 
 // redisStore defines verification records, operation locks, and login token records.

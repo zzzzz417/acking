@@ -369,6 +369,111 @@ func (s *Service) DeleteRedirectURI(ctx context.Context, session string, clientI
 		map[string]any{"redirect_uri_id": uriID}, nil)
 }
 
+// GetClient returns one client and all of its non-deleted redirect URI registrations.
+// Only root administrators may inspect client registrations.
+func (s *Service) GetClient(ctx context.Context, session string, clientID string) (*domain.AdminClient, error) {
+	if _, err := s.requireAdmin(ctx, session, true); err != nil {
+		return nil, err
+	}
+	return s.clients.GetAdminClient(ctx, clientID)
+}
+
+// UpdateRedirectURI partially updates a callback URL registration's status or token lifetimes.
+// Only root administrators may modify client registrations. At least one field in req must be set.
+func (s *Service) UpdateRedirectURI(ctx context.Context, session string, clientID string, uriID int64, req *domain.UpdateRedirectURIRequest) (*domain.ClientRedirectUri, error) {
+	actor, err := s.requireAdmin(ctx, session, true)
+	if err != nil {
+		return nil, err
+	}
+	if req == nil || (req.Status == nil && req.AccessTokenExpireSec == nil && req.RefreshTokenExpireSec == nil) {
+		return nil, domain.ErrInvalidAdminInput
+	}
+	updates := make(map[string]any, 3)
+	if req.Status != nil {
+		if *req.Status != clientStatusActive && *req.Status != clientStatusDisabled {
+			return nil, domain.ErrInvalidAdminInput
+		}
+		updates["status"] = *req.Status
+	}
+	if req.AccessTokenExpireSec != nil {
+		if *req.AccessTokenExpireSec < 1 || *req.AccessTokenExpireSec > 86400 {
+			return nil, domain.ErrInvalidAdminInput
+		}
+		updates["access_token_expire_sec"] = *req.AccessTokenExpireSec
+	}
+	if req.RefreshTokenExpireSec != nil {
+		if *req.RefreshTokenExpireSec < 1 || *req.RefreshTokenExpireSec > 31536000 {
+			return nil, domain.ErrInvalidAdminInput
+		}
+		updates["refresh_token_expire_sec"] = *req.RefreshTokenExpireSec
+	}
+
+	var before map[string]any
+	if client, err := s.clients.GetAdminClient(ctx, clientID); err == nil {
+		for _, u := range client.RedirectURIs {
+			if u.ID == uriID {
+				before = map[string]any{
+					"redirect_uri_id":          u.ID,
+					"status":                   u.Status,
+					"access_token_expire_sec":  u.AccessTokenExpireSec,
+					"refresh_token_expire_sec": u.RefreshTokenExpireSec,
+				}
+				break
+			}
+		}
+	} else if !errors.Is(err, domain.ErrClientNotSupported) {
+		return nil, err
+	}
+
+	updated, err := s.clients.UpdateAdminRedirectURI(ctx, clientID, uriID, updates)
+	if err != nil {
+		return nil, err
+	}
+	after := map[string]any{
+		"redirect_uri_id":          updated.ID,
+		"status":                   updated.Status,
+		"access_token_expire_sec":  updated.AccessTokenExpireSec,
+		"refresh_token_expire_sec": updated.RefreshTokenExpireSec,
+	}
+	if err := s.writeAudit(ctx, actor.ID, "client.redirect_uri.update", clientID, before, after); err != nil {
+		return nil, err
+	}
+	return updated, nil
+}
+
+// ListAuditLogs returns a filtered page of administrative audit events ordered newest first.
+// Only root administrators may read audit logs.
+func (s *Service) ListAuditLogs(ctx context.Context, session string, filter domain.AdminAuditFilter) (*domain.AdminAuditPage, error) {
+	if _, err := s.requireAdmin(ctx, session, true); err != nil {
+		return nil, err
+	}
+	if filter.Page < 1 {
+		filter.Page = adminPageDefault
+	}
+	if filter.PageSize < 1 {
+		filter.PageSize = adminPageSizeDefault
+	}
+	if filter.PageSize > adminPageSizeMax {
+		filter.PageSize = adminPageSizeMax
+	}
+	if filter.ActorUserID < 0 {
+		return nil, domain.ErrInvalidAdminFilter
+	}
+	if filter.From != nil && filter.To != nil && filter.From.After(*filter.To) {
+		return nil, domain.ErrInvalidAdminFilter
+	}
+	items, total, err := s.audit.List(ctx, filter)
+	if err != nil {
+		return nil, err
+	}
+	return &domain.AdminAuditPage{
+		Items:    items,
+		Page:     filter.Page,
+		PageSize: filter.PageSize,
+		Total:    total,
+	}, nil
+}
+
 // requireAdmin validates session status and role; rootOnly requires the root administrator role.
 func (s *Service) requireAdmin(ctx context.Context, session string, rootOnly bool) (*domain.User, error) {
 	user, err := s.resolveSession(ctx, session)

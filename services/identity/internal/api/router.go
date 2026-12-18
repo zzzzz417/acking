@@ -81,11 +81,15 @@ func NewRouter(di *Container) *gin.Engine {
 
 	adminClients := adminApi.Group("/clients")
 	adminClients.GET("", di.Auth.ListClients)
+	adminClients.GET("/:client_id", di.Auth.GetClient)
 	adminClients.POST("", di.Auth.CreateClient)
 	adminClients.PATCH("/:client_id/status", di.Auth.SetClientStatus)
 	adminClients.POST("/:client_id/secret/rotate", di.Auth.RotateClientSecret)
 	adminClients.POST("/:client_id/redirect-uris", di.Auth.AddRedirectURI)
+	adminClients.PATCH("/:client_id/redirect-uris/:uri_id", di.Auth.UpdateRedirectURI)
 	adminClients.DELETE("/:client_id/redirect-uris/:uri_id", di.Auth.DeleteRedirectURI)
+
+	adminApi.GET("/audit-logs", di.Auth.ListAuditLogs)
 
 	return r
 }
