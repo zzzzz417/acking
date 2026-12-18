@@ -93,3 +93,31 @@ func TestNewSignerRejectsWeakKey(t *testing.T) {
 		t.Fatal("1024-bit key accepted")
 	}
 }
+
+func TestVerifyAccessToken(t *testing.T) {
+	s := newTestSigner(t)
+	raw, err := s.SignAccessToken("42", "client-a", time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, aud, err := s.VerifyAccessToken(raw)
+	if err != nil {
+		t.Fatalf("VerifyAccessToken failed: %v", err)
+	}
+	if sub != "42" || aud != "client-a" {
+		t.Fatalf("want sub=42 aud=client-a, got sub=%s aud=%s", sub, aud)
+	}
+
+	other := newTestSigner(t)
+	if _, _, err := other.VerifyAccessToken(raw); err == nil {
+		t.Fatal("token verified under different key")
+	}
+
+	expired, err := s.SignAccessToken("42", "client-a", -time.Minute)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.VerifyAccessToken(expired); err == nil {
+		t.Fatal("expired token verified")
+	}
+}

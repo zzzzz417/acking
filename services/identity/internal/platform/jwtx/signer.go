@@ -88,6 +88,33 @@ func (s *Signer) SignAccessToken(subject string, audience string, ttl time.Durat
 	return token.SignedString(s.key)
 }
 
+// VerifyAccessToken validates tokenString against this Signer's RS256 public key, issuer,
+// expiration, and not-before claims, returning the subject and first audience.
+// Tokens signed with any other algorithm or key, or missing a subject or audience, are rejected.
+func (s *Signer) VerifyAccessToken(tokenString string) (string, string, error) {
+	claims := new(jwt.RegisteredClaims)
+	token, err := jwt.ParseWithClaims(
+		tokenString,
+		claims,
+		func(tok *jwt.Token) (any, error) {
+			return &s.key.PublicKey, nil
+		},
+		jwt.WithValidMethods([]string{jwt.SigningMethodRS256.Alg()}),
+		jwt.WithIssuer(s.issuer),
+		jwt.WithExpirationRequired(),
+	)
+	if err != nil || !token.Valid {
+		if err == nil {
+			err = errors.New("token is not valid")
+		}
+		return "", "", err
+	}
+	if claims.Subject == "" || len(claims.Audience) == 0 {
+		return "", "", errors.New("token missing subject or audience")
+	}
+	return claims.Subject, claims.Audience[0], nil
+}
+
 // JWK is the JSON Web Key representation of one RSA signing public key.
 type JWK struct {
 	// Kty is the key type, always RSA.
