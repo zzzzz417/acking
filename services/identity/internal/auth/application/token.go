@@ -70,6 +70,70 @@ func (s *Service) LoginWithPassword(ctx context.Context, req *domain.LoginWithPa
 		return nil, domain.ErrUserDisabled
 	}
 
+	return s.issueLoginGrant(ctx, clientR, user)
+}
+
+// LoginWithCode validates the client registration and a one-time email login verification code,
+// then issues a login session and an authorization code bound to the client and redirect URI.
+// req must be non-nil and contain the caller-validated login fields.
+//
+// An unsupported identifier type returns domain.ErrIdentifierTypeNotSupported; an unknown
+// client or redirect URI returns domain.ErrClientNotSupported; concurrent attempts for the same
+// identifier return domain.ErrLockContention; a missing, expired, or mismatched code or an
+// unknown user returns domain.ErrInvalidCredentials; a disabled user returns domain.ErrUserDisabled.
+func (s *Service) LoginWithCode(ctx context.Context, req *domain.LoginWithCodeRequest) (*domain.LoginGrant, error) {
+	if req.IdentifierType != TypeEmail {
+		return nil, domain.ErrIdentifierTypeNotSupported
+	}
+	email, err := validateEmailAddress(req.Identifier)
+	if err != nil {
+		return nil, domain.ErrInvalidCredentials
+	}
+
+	clientR, err := s.clients.LoginCheck(ctx, req.ClientID, req.RedirectURI)
+	if err != nil {
+		return nil, err
+	}
+
+	namespace := string(TypeLogin)
+	lockToken, err := utils.RandCodes(10)
+	if err != nil {
+		return nil, err
+	}
+	locked, err := s.store.TryLock(ctx, email, namespace, lockToken, s.defaultLockTimeout)
+	if err != nil {
+		return nil, err
+	}
+	if !locked {
+		return nil, domain.ErrLockContention
+	}
+	defer s.releaseVerifyLock(ctx, email, namespace, lockToken)
+
+	verified, err := s.store.StoredCode(ctx, email, req.VerifyCode, namespace)
+	if err != nil {
+		return nil, err
+	}
+	if !verified {
+		return nil, domain.ErrInvalidCredentials
+	}
+
+	user, err := s.users.FindByEmail(ctx, email)
+	if errors.Is(err, domain.ErrUserNotFound) {
+		return nil, domain.ErrInvalidCredentials
+	}
+	if err != nil {
+		return nil, err
+	}
+	if user.Status != StatusActive {
+		return nil, domain.ErrUserDisabled
+	}
+
+	return s.issueLoginGrant(ctx, clientR, user)
+}
+
+// issueLoginGrant synchronizes the user's tokens version and creates both a login session and
+// a one-time authorization code for clientR.
+func (s *Service) issueLoginGrant(ctx context.Context, clientR *domain.ClientRedirectUri, user *domain.User) (*domain.LoginGrant, error) {
 	// The cached version must outlive every session and refresh token issued against it.
 	refreshTTL := time.Duration(clientR.RefreshTokenExpireSec) * time.Second
 	version, err := s.syncTokensVersion(ctx, user, max(s.sessionTTL, refreshTTL))
@@ -253,6 +317,60 @@ func (s *Service) RefreshAccessToken(ctx context.Context, req *domain.RefreshAcc
 		AccessToken: accessToken,
 		TokenType:   TokenTypeBearer,
 		ExpiresIn:   record.AccessTokenExpireSec,
+	}, nil
+}
+
+// RevokeRefreshToken authenticates the client and deletes one refresh token owned by that client.
+// Failed client authentication returns domain.ErrInvalidClient. An unknown or already-expired
+// token succeeds idempotently; a token issued to another client returns domain.ErrInvalidGrant.
+func (s *Service) RevokeRefreshToken(ctx context.Context, req *domain.RevokeTokenRequest) error {
+	if err := s.authenticateClient(ctx, req.ClientID, req.ClientSecret); err != nil {
+		return err
+	}
+	record, ok, err := s.store.GetRefreshToken(ctx, req.RefreshToken)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return nil
+	}
+	if record.ClientID != req.ClientID {
+		return domain.ErrInvalidGrant
+	}
+	return s.store.DeleteRefreshToken(ctx, req.RefreshToken)
+}
+
+// UserInfo verifies a bearer access token and returns the active owner's non-sensitive profile.
+// A missing, malformed, expired, or untrusted token, or a missing or disabled user, returns
+// domain.ErrInvalidAccessToken; other dependency errors propagate.
+func (s *Service) UserInfo(ctx context.Context, accessToken string) (*domain.UserInfoResponse, error) {
+	if accessToken == "" {
+		return nil, domain.ErrInvalidAccessToken
+	}
+	subject, _, err := s.signer.VerifyAccessToken(accessToken)
+	if err != nil {
+		return nil, domain.ErrInvalidAccessToken
+	}
+	userID, err := strconv.ParseInt(subject, 10, 64)
+	if err != nil || userID <= 0 {
+		return nil, domain.ErrInvalidAccessToken
+	}
+	user, err := s.users.FindByID(ctx, userID)
+	if errors.Is(err, domain.ErrUserNotFound) {
+		return nil, domain.ErrInvalidAccessToken
+	}
+	if err != nil {
+		return nil, err
+	}
+	if user.Status != StatusActive {
+		return nil, domain.ErrInvalidAccessToken
+	}
+	return &domain.UserInfoResponse{
+		ID:       user.ID,
+		Email:    user.Email,
+		UserName: user.UserName,
+		Status:   user.Status,
+		Role:     user.Role,
 	}, nil
 }
 

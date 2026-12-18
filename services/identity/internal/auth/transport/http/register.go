@@ -43,6 +43,14 @@ func (h *Handler) Register(c *gin.Context) {
 		logLevel = zap.WarnLevel
 		status = http.StatusBadRequest
 		msg = "Identifier type not supported"
+	case errors.Is(err, domain.ErrInvalidPassword):
+		logLevel = zap.WarnLevel
+		status = http.StatusBadRequest
+		msg = "Password must be 8 to 72 bytes"
+	case errors.Is(err, domain.ErrInvalidUserInput):
+		logLevel = zap.WarnLevel
+		status = http.StatusBadRequest
+		msg = "Invalid email or user name"
 	case errors.Is(err, domain.ErrIdentifierNotVerified):
 		logLevel = zap.WarnLevel
 		status = http.StatusUnauthorized

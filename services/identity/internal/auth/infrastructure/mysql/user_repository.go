@@ -237,3 +237,79 @@ func (u *UserRepo) CheckExistByEmail(ctx context.Context, email string) (int64, 
 	err := u.pool.WithContext(ctx).Where("email = ?", email).Model(&domain.User{}).Count(&cnt).Error
 	return cnt, err
 }
+
+// UpdateUserName updates the display name of a non-deleted user and returns the updated record.
+// No match returns domain.ErrUserNotFound.
+func (u *UserRepo) UpdateUserName(ctx context.Context, id int64, userName string) (*domain.User, error) {
+	var updated domain.User
+	err := u.pool.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var existing domain.User
+		if err := tx.Select("id").Where("id = ?", id).First(&existing).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+			return domain.ErrUserNotFound
+		} else if err != nil {
+			return err
+		}
+		if err := tx.Model(&domain.User{}).Where("id = ?", id).Update("user_name", userName).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ?", id).First(&updated).Error
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &updated, nil
+}
+
+// UpdatePassword replaces the user's password digest and increments tokens_version in one transaction,
+// returning the new tokens version. No match returns domain.ErrUserNotFound.
+func (u *UserRepo) UpdatePassword(ctx context.Context, id int64, passwordHash string) (int64, error) {
+	var version int64
+	err := u.pool.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&domain.User{}).
+			Where("id = ?", id).
+			Updates(map[string]any{
+				"password_hash":  passwordHash,
+				"tokens_version": gorm.Expr("tokens_version + 1"),
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return domain.ErrUserNotFound
+		}
+		return tx.Model(&domain.User{}).Select("tokens_version").Where("id = ?", id).Scan(&version).Error
+	})
+	if err != nil {
+		return 0, err
+	}
+	return version, nil
+}
+
+// UpdateEmail replaces the user's email address and increments tokens_version in one transaction,
+// returning the new tokens version. A duplicate email returns domain.ErrIdentifierAlreadyRegistered;
+// no match returns domain.ErrUserNotFound.
+func (u *UserRepo) UpdateEmail(ctx context.Context, id int64, newEmail string) (int64, error) {
+	var version int64
+	err := u.pool.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(&domain.User{}).
+			Where("id = ?", id).
+			Updates(map[string]any{
+				"email":          newEmail,
+				"tokens_version": gorm.Expr("tokens_version + 1"),
+			})
+		if result.Error != nil {
+			if isDuplicateKey(result.Error) {
+				return domain.ErrIdentifierAlreadyRegistered
+			}
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return domain.ErrUserNotFound
+		}
+		return tx.Model(&domain.User{}).Select("tokens_version").Where("id = ?", id).Scan(&version).Error
+	})
+	if err != nil {
+		return 0, err
+	}
+	return version, nil
+}

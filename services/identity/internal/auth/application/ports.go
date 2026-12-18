@@ -35,6 +35,12 @@ type userService interface {
 	ListAdminUsers(ctx context.Context, filter domain.AdminUserFilter, hideRoot bool) ([]domain.AdminUserSummary, int64, error)
 	// CheckExistByEmail counts non-deleted users with the supplied email address.
 	CheckExistByEmail(ctx context.Context, email string) (int64, error)
+	// UpdateUserName updates the display name of a non-deleted user and returns the updated record.
+	UpdateUserName(ctx context.Context, id int64, userName string) (*domain.User, error)
+	// UpdatePassword replaces the user's password hash and increments its tokens version.
+	UpdatePassword(ctx context.Context, id int64, passwordHash string) (int64, error)
+	// UpdateEmail replaces the user's email address and increments its tokens version.
+	UpdateEmail(ctx context.Context, id int64, newEmail string) (int64, error)
 }
 
 // clientService defines the client lookups required by authentication.
@@ -99,10 +105,14 @@ type redisStore interface {
 	SetRefreshToken(c context.Context, refreshToken string, record *domain.RefreshTokenRecord, ttl time.Duration) error
 	// GetRefreshToken returns the refresh-token record without consuming it; a missing token returns nil, false, nil.
 	GetRefreshToken(c context.Context, refreshToken string) (*domain.RefreshTokenRecord, bool, error)
+	// DeleteRefreshToken removes the refresh-token record; a missing token is not an error.
+	DeleteRefreshToken(c context.Context, refreshToken string) error
 }
 
-// tokenSigner issues signed access tokens.
+// tokenSigner issues and verifies signed access tokens.
 type tokenSigner interface {
 	// SignAccessToken returns a signed access token for subject and audience that expires after ttl.
 	SignAccessToken(subject string, audience string, ttl time.Duration) (string, error)
+	// VerifyAccessToken validates tokenString and returns its subject and first audience.
+	VerifyAccessToken(tokenString string) (string, string, error)
 }

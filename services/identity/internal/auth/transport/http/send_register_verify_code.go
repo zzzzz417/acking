@@ -44,6 +44,10 @@ func (h *Handler) SendRegisterVerifyCode(c *gin.Context) {
 		logger.Warn("Send verify code", zap.Error(err))
 		status = http.StatusBadRequest
 		msg = "Identifier type not supported"
+	case errors.Is(err, domain.ErrInvalidUserInput):
+		logger.Warn("Send verify code", zap.Error(err))
+		status = http.StatusBadRequest
+		msg = "Invalid identifier"
 	default:
 		logger.Error("Send verify code", zap.Error(err))
 		status = http.StatusInternalServerError

@@ -33,8 +33,14 @@ type fakeUsers struct {
 }
 
 func (f *fakeUsers) CreateUser(context.Context, *domain.User) error { return nil }
-func (f *fakeUsers) CheckExistByEmail(context.Context, string) (int64, error) {
-	return 0, nil
+func (f *fakeUsers) CheckExistByEmail(_ context.Context, email string) (int64, error) {
+	var cnt int64
+	for _, u := range f.byID {
+		if u.Email == email {
+			cnt++
+		}
+	}
+	return cnt, nil
 }
 func (f *fakeUsers) FindByEmail(_ context.Context, email string) (*domain.User, error) {
 	for _, u := range f.byID {
@@ -101,6 +107,7 @@ type fixture struct {
 	users   *fakeUsers
 	clients *fakeClients
 	audit   *fakeAudit
+	codes   *fakeCodes
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -114,14 +121,14 @@ func newFixture(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	users := &fakeUsers{byID: map[int64]*domain.User{
-		7: {ID: 7, Email: testEmail, PasswordHash: hash, Status: StatusActive, Role: RoleSimpleUser, TokensVersion: 1},
-		1: {ID: 1, Email: testAdminEmail, PasswordHash: hash, Status: StatusActive, Role: RoleRootAdmin, TokensVersion: 1},
-		3: {ID: 3, Email: testAdmin2Email, PasswordHash: hash, Status: StatusActive, Role: RoleAdmin, TokensVersion: 1},
+		7: {ID: 7, Email: testEmail, UserName: "alice", PasswordHash: hash, Status: StatusActive, Role: RoleSimpleUser, TokensVersion: 1},
+		1: {ID: 1, Email: testAdminEmail, UserName: "root", PasswordHash: hash, Status: StatusActive, Role: RoleRootAdmin, TokensVersion: 1},
+		3: {ID: 3, Email: testAdmin2Email, UserName: "admin", PasswordHash: hash, Status: StatusActive, Role: RoleAdmin, TokensVersion: 1},
 	}}
 	clients := &fakeClients{
 		client: domain.Client{ID: 1, ClientID: testClientID, ClientSecretHash: utils.SHA256Hex(testClientSecret), Status: StatusActive},
 		redirect: domain.ClientRedirectUri{
-			ClientID: testClientID, ClientRecordID: 1, RedirectUri: testRedirectURI, Status: StatusActive,
+			ID: 10, ClientID: testClientID, ClientRecordID: 1, RedirectUri: testRedirectURI, Status: StatusActive,
 			AccessTokenExpireSec: 600, RefreshTokenExpireSec: 3600,
 		},
 	}
@@ -138,8 +145,9 @@ func newFixture(t *testing.T) *fixture {
 	cfg := &config.Server{VerifyCodeSize: 6, SessionTimeout: 2 * time.Hour, AuthCodeTimeout: 15 * time.Second}
 	store := authredis.NewStore(rdb, "identity", time.Minute)
 	audit := &fakeAudit{}
-	svc := NewService(nil, store, users, clients, signer, audit, cfg, nil, zap.NewNop())
-	return &fixture{svc: svc, mr: mr, rdb: rdb, users: users, clients: clients, audit: audit}
+	codes := &fakeCodes{}
+	svc := NewService(codes, store, users, clients, signer, audit, cfg, nil, zap.NewNop())
+	return &fixture{svc: svc, mr: mr, rdb: rdb, users: users, clients: clients, audit: audit, codes: codes}
 }
 
 func (f *fixture) login(t *testing.T) *domain.LoginGrant {

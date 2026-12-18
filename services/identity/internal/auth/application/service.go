@@ -3,7 +3,10 @@ package service
 import (
 	"context"
 	"errors"
+	"net/mail"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zzzz417/acking/services/identity/internal/auth/domain"
 	"github.com/zzzz417/acking/services/identity/internal/platform/config"
@@ -98,20 +101,32 @@ const (
 type verifyCodeType string
 
 const (
-	TypeRegister verifyCodeType = "register"
-	TypeLogin    verifyCodeType = "login"
-	TypePassword verifyCodeType = "password"
+	TypeRegister    verifyCodeType = "register"
+	TypeLogin       verifyCodeType = "login"
+	TypePassword    verifyCodeType = "password"
+	TypeChangeEmail verifyCodeType = "change_email"
 )
 
 const (
 	TypeEmail string = "email"
 	TypePhone string = "phone"
+
+	// minPasswordBytes is the shortest plaintext password accepted by registration and password changes.
+	minPasswordBytes = 8
+	// maxPasswordBytes matches bcrypt's 72-byte input limit so passwords are never silently truncated.
+	maxPasswordBytes = 72
+	// maxUserNameRunes matches the user.user_name VARCHAR(32) column limit.
+	maxUserNameRunes = 32
+	// maxEmailLen matches the user.email VARCHAR(256) column limit.
+	maxEmailLen = 256
 )
 
 // Register consumes an email verification code and persists a new user.
 // req must be non-nil and contain the caller-validated registration fields.
-// An existing non-deleted user returns domain.ErrIdentifierAlreadyRegistered; an
-// unmatched code returns domain.ErrIdentifierNotVerified. Other dependency errors propagate.
+// An invalid password returns domain.ErrInvalidPassword; a malformed email or display name
+// returns domain.ErrInvalidUserInput; an existing non-deleted user returns
+// domain.ErrIdentifierAlreadyRegistered; an unmatched code returns domain.ErrIdentifierNotVerified.
+// Other dependency errors propagate.
 // Code consumption precedes ID generation, password hashing, and SQL insertion;
 // failures in those later operations do not restore the consumed code.
 func (s *Service) Register(ctx context.Context, req *domain.RegisterRequest) error {
@@ -122,12 +137,25 @@ func (s *Service) Register(ctx context.Context, req *domain.RegisterRequest) err
 		return domain.ErrIdentifierTypeNotSupported
 	}
 
+	if err := validatePassword(req.Password); err != nil {
+		return err
+	}
+	userName, err := validateUserName(req.UserName)
+	if err != nil {
+		return err
+	}
+
 	var user *domain.User
 	var sCodeType = string(TypeRegister)
+	var identifier string
 	// Check exist
 	switch req.IdentifierType {
 	case TypeEmail:
-		emailV := req.Identifier
+		emailV, err := validateEmailAddress(req.Identifier)
+		if err != nil {
+			return err
+		}
+		identifier = emailV
 		exist, err := s.users.CheckExistByEmail(ctx, emailV)
 		if err != nil {
 			return err
@@ -149,7 +177,7 @@ func (s *Service) Register(ctx context.Context, req *domain.RegisterRequest) err
 	if err != nil {
 		return err
 	}
-	res, err := s.store.TryLock(ctx, req.Identifier, sCodeType, token, s.defaultLockTimeout)
+	res, err := s.store.TryLock(ctx, identifier, sCodeType, token, s.defaultLockTimeout)
 	if err != nil {
 		return err
 	}
@@ -157,9 +185,9 @@ func (s *Service) Register(ctx context.Context, req *domain.RegisterRequest) err
 		return domain.ErrLockContention
 	}
 	// Unlock defer
-	defer s.releaseVerifyLock(ctx, req.Identifier, sCodeType, token)
+	defer s.releaseVerifyLock(ctx, identifier, sCodeType, token)
 
-	verify, err := s.store.StoredCode(ctx, req.Identifier, req.VerifyCode, sCodeType)
+	verify, err := s.store.StoredCode(ctx, identifier, req.VerifyCode, sCodeType)
 	if err != nil {
 		return err
 	}
@@ -182,7 +210,7 @@ func (s *Service) Register(ctx context.Context, req *domain.RegisterRequest) err
 	user.Status = StatusActive
 	user.Role = RoleDefault
 	user.TokensVersion = TokenVersionDefault
-	user.UserName = req.UserName
+	user.UserName = userName
 
 	if err := s.users.CreateUser(ctx, user); err != nil {
 		return err
@@ -191,13 +219,19 @@ func (s *Service) Register(ctx context.Context, req *domain.RegisterRequest) err
 }
 
 // SendVerifyCode reserves a random code and submits its email delivery request.
-// email must be validated by the caller. An existing record returns domain.ErrVerifyCodeExists.
+// identifier is validated as an email address when identifierType is TypeEmail.
+// An existing record returns domain.ErrVerifyCodeExists.
 // Submission errors trigger a record-removal attempt; errors.Join preserves both failures.
 // A nil error confirms submission to the sender, not final email delivery.
 func (s *Service) SendVerifyCode(ctx context.Context, identifier string, identifierType string, codeType verifyCodeType) error {
 	// now only allow email, temp
 	switch identifierType {
 	case TypeEmail:
+		var err error
+		identifier, err = validateEmailAddress(identifier)
+		if err != nil {
+			return err
+		}
 	default:
 		return domain.ErrIdentifierTypeNotSupported
 	}
@@ -252,6 +286,38 @@ func (s *Service) SendVerifyCode(ctx context.Context, identifier string, identif
 		return errors.Join(err, err1)
 	}
 	return err
+}
+
+// validatePassword checks that password meets the 8 to 72 byte length requirement.
+func validatePassword(password string) error {
+	if len(password) < minPasswordBytes || len(password) > maxPasswordBytes {
+		return domain.ErrInvalidPassword
+	}
+	return nil
+}
+
+// validateUserName trims surrounding whitespace and requires 1 to 32 runes.
+func validateUserName(raw string) (string, error) {
+	name := strings.TrimSpace(raw)
+	n := utf8.RuneCountInString(name)
+	if n == 0 || n > maxUserNameRunes {
+		return "", domain.ErrInvalidUserInput
+	}
+	return name, nil
+}
+
+// validateEmailAddress trims surrounding whitespace and requires a bare RFC 5322 address within
+// the 256-byte column limit.
+func validateEmailAddress(raw string) (string, error) {
+	email := strings.TrimSpace(raw)
+	if email == "" || len(email) > maxEmailLen {
+		return "", domain.ErrInvalidUserInput
+	}
+	addr, err := mail.ParseAddress(email)
+	if err != nil || addr.Address != email || !strings.Contains(email, "@") {
+		return "", domain.ErrInvalidUserInput
+	}
+	return email, nil
 }
 
 func (s *Service) releaseVerifyLock(

@@ -4,9 +4,59 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/zzzz417/acking/services/identity/internal/auth/domain"
 )
+
+type fakeCodes struct {
+	sent map[string]string
+}
+
+func (f *fakeCodes) SendCode(_ context.Context, emails []string, code string) error {
+	if f.sent == nil {
+		f.sent = make(map[string]string)
+	}
+	for _, e := range emails {
+		f.sent[e] = code
+	}
+	return nil
+}
+
+func (f *fakeUsers) UpdateUserName(_ context.Context, id int64, userName string) (*domain.User, error) {
+	u, ok := f.byID[id]
+	if !ok {
+		return nil, domain.ErrUserNotFound
+	}
+	u.UserName = userName
+	cp := *u
+	return &cp, nil
+}
+
+func (f *fakeUsers) UpdatePassword(_ context.Context, id int64, passwordHash string) (int64, error) {
+	u, ok := f.byID[id]
+	if !ok {
+		return 0, domain.ErrUserNotFound
+	}
+	u.PasswordHash = passwordHash
+	u.TokensVersion++
+	return u.TokensVersion, nil
+}
+
+func (f *fakeUsers) UpdateEmail(_ context.Context, id int64, newEmail string) (int64, error) {
+	u, ok := f.byID[id]
+	if !ok {
+		return 0, domain.ErrUserNotFound
+	}
+	for _, other := range f.byID {
+		if other.ID != id && other.Email == newEmail {
+			return 0, domain.ErrIdentifierAlreadyRegistered
+		}
+	}
+	u.Email = newEmail
+	u.TokensVersion++
+	return u.TokensVersion, nil
+}
 
 func (f *fakeUsers) EnableUser(_ context.Context, id int64) (int64, error) {
 	u, ok := f.byID[id]
@@ -116,7 +166,12 @@ type fakeAudit struct {
 }
 
 func (f *fakeAudit) Create(_ context.Context, event *domain.AdminAuditRecord) error {
-	f.events = append(f.events, *event)
+	cp := *event
+	cp.ID = int64(len(f.events) + 1)
+	if cp.CreatedAt.IsZero() {
+		cp.CreatedAt = time.Now()
+	}
+	f.events = append(f.events, cp)
 	return nil
 }
 
