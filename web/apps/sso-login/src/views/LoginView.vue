@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from 'vue'
-import { loginWithPassword, loginWithSession } from '@/api/auth'
+import { loginWithCode, loginWithPassword, loginWithSession } from '@/api/auth'
 import type { AuthGrant } from '@/api/auth'
 import { ApiError } from '@/api/http'
 import { buildClientRedirect, readLoginParams } from '@/auth/redirect'
+import { useVerifyCode } from '@/auth/useVerifyCode'
 import {
   loginErrorMessage,
   validateEmail,
@@ -12,15 +13,21 @@ import {
   validateVerifyCode,
 } from '@/auth/validation'
 import BrandPanel from '@/components/BrandPanel.vue'
+import EmailField from '@/components/EmailField.vue'
+import PasswordField from '@/components/PasswordField.vue'
+import RegisterForm from '@/components/RegisterForm.vue'
+import ResetPasswordForm from '@/components/ResetPasswordForm.vue'
 import SegmentedControl from '@/components/SegmentedControl.vue'
 import TextField from '@/components/TextField.vue'
+import VerifyCodeField from '@/components/VerifyCodeField.vue'
 
+type ViewMode = 'login' | 'register' | 'reset'
 type LoginMethod = 'password' | 'code'
 type IdentifierChannel = 'email' | 'phone'
 
 /**
- * Page phase: `checking` probes the existing session, `form` shows the login form,
- * and `redirecting` waits for navigation back to the client.
+ * Page phase: `checking` probes the existing session, `form` shows the active
+ * authentication form, and `redirecting` waits for navigation back to the client.
  */
 type Phase = 'checking' | 'form' | 'redirecting'
 
@@ -33,10 +40,17 @@ const channelOptions = [
   { value: 'phone', label: '手机号' },
 ] as const
 
+const modeHeadings: Record<ViewMode, { title: string; subtitle: string }> = {
+  login: { title: '登录', subtitle: '欢迎回来，请登录你的 Acking 账号' },
+  register: { title: '注册账号', subtitle: '创建一个 Acking 账号以通行全站服务' },
+  reset: { title: '重置密码', subtitle: '验证绑定邮箱后设置新的登录密码' },
+}
+
 const loginParams = readLoginParams(window.location.search)
 const hasClientParams = Boolean(loginParams.clientId && loginParams.redirectUri)
 
 const phase = ref<Phase>(hasClientParams ? 'checking' : 'form')
+const mode = ref<ViewMode>('login')
 
 const method = ref<LoginMethod>('password')
 const channel = ref<IdentifierChannel>('email')
@@ -45,17 +59,20 @@ const touched = reactive({ identifier: false, password: false, code: false })
 const submitAttempted = ref(false)
 const submitting = ref(false)
 const formError = ref('')
-const passwordVisible = ref(false)
+const successNotice = ref('')
+
+const loginCode = useVerifyCode('login')
 
 const canGoBack = window.history.length > 1
 
-/** The identity service currently supports only email and password login. */
-const methodSupported = computed(() => method.value === 'password' && channel.value === 'email')
-const unsupportedHint = computed(() => {
-  if (method.value === 'code') return '验证码登录暂未开放，请使用邮箱密码登录'
-  if (channel.value === 'phone') return '手机号登录暂未开放，请使用邮箱登录'
-  return ''
-})
+/** The identity service currently supports email login via either password or verification code. */
+const channelSupported = computed(() => channel.value === 'email')
+const unsupportedHint = computed(() =>
+  channel.value === 'phone' ? '手机号登录暂未开放，请使用邮箱登录' : '',
+)
+
+const activeHeading = computed(() => modeHeadings[mode.value])
+const carriedEmail = computed(() => (channel.value === 'email' ? form.identifier.trim() : ''))
 
 const errors = computed(() => ({
   identifier: channel.value === 'email'
@@ -71,15 +88,23 @@ function visibleError(field: keyof typeof touched): string {
 }
 
 // Switching the identifier type clears the value because email and phone formats differ.
-watch(channel, () => {
-  form.identifier = ''
-  touched.identifier = false
-  submitAttempted.value = false
-  formError.value = ''
-})
+// The sync flush runs the reset immediately, so a caller that switches the channel and then
+// fills the identifier in the same tick (see handleFlowSuccess) keeps the filled value.
+watch(
+  channel,
+  () => {
+    form.identifier = ''
+    touched.identifier = false
+    submitAttempted.value = false
+    formError.value = ''
+    loginCode.clearFeedback()
+  },
+  { flush: 'sync' },
+)
 watch(method, () => {
   submitAttempted.value = false
   formError.value = ''
+  loginCode.clearFeedback()
 })
 
 /** Navigates back to the client with the grant; replace() keeps the login page out of history. */
@@ -101,22 +126,37 @@ async function trySessionLogin(): Promise<void> {
   }
 }
 
+async function onSendLoginCode(): Promise<void> {
+  if (!channelSupported.value) return
+  touched.identifier = true
+  formError.value = ''
+  successNotice.value = ''
+  if (errors.value.identifier) return
+  await loginCode.send(form.identifier)
+}
+
 async function onSubmit(): Promise<void> {
   submitAttempted.value = true
   formError.value = ''
-  if (submitting.value || !methodSupported.value) return
-  if (errors.value.identifier || errors.value.password) return
+  successNotice.value = ''
+  loginCode.clearFeedback()
+  if (submitting.value || !channelSupported.value) return
+
+  if (errors.value.identifier) return
+  if (method.value === 'password' && errors.value.password) return
+  if (method.value === 'code' && errors.value.code) return
 
   submitting.value = true
+  const currentMethod = method.value
   try {
-    const grant = await loginWithPassword(
-      { email: form.identifier.trim(), password: form.password },
-      loginParams,
-    )
+    const email = form.identifier.trim()
+    const grant = currentMethod === 'password'
+      ? await loginWithPassword({ email, password: form.password }, loginParams)
+      : await loginWithCode({ email, verifyCode: form.code.trim() }, loginParams)
     redirectToClient(grant)
   } catch (error) {
-    formError.value = loginErrorMessage(error)
-    if (error instanceof ApiError && error.status === 401) {
+    formError.value = loginErrorMessage(error, currentMethod)
+    if (error instanceof ApiError && error.status === 401 && currentMethod === 'password') {
       form.password = ''
       touched.password = false
       submitAttempted.value = false
@@ -126,11 +166,34 @@ async function onSubmit(): Promise<void> {
   }
 }
 
-function onNotAvailable(feature: string): void {
-  formError.value = `${feature}功能即将开放`
+function switchMode(next: ViewMode): void {
+  formError.value = ''
+  successNotice.value = ''
+  loginCode.clearFeedback()
+  mode.value = next
+}
+
+function handleFlowSuccess(email: string, message: string): void {
+  channel.value = 'email'
+  method.value = 'password'
+  form.identifier = email
+  form.password = ''
+  form.code = ''
+  touched.identifier = false
+  touched.password = false
+  touched.code = false
+  submitAttempted.value = false
+  formError.value = ''
+  loginCode.clearFeedback()
+  successNotice.value = message
+  mode.value = 'login'
 }
 
 function onClose(): void {
+  if (mode.value !== 'login') {
+    switchMode('login')
+    return
+  }
   window.history.back()
 }
 
@@ -144,18 +207,23 @@ onMounted(trySessionLogin)
     <main class="auth-panel" :aria-busy="phase === 'checking' || phase === 'redirecting'">
       <div class="auth-panel__top">
         <span class="auth-panel__mobile-logo">Acking</span>
-        <button v-if="canGoBack" type="button" class="auth-panel__back" @click="onClose">
+        <button
+          v-if="mode !== 'login' || canGoBack"
+          type="button"
+          class="auth-panel__back"
+          @click="onClose"
+        >
           <svg viewBox="0 0 24 24" width="16" height="16" fill="none" aria-hidden="true">
             <path d="m15 6-6 6 6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
-          返回
+          {{ mode === 'login' ? '返回' : '返回登录' }}
         </button>
       </div>
 
       <div class="auth-panel__body">
         <header class="auth-panel__header">
-          <h1 class="auth-panel__title">登录</h1>
-          <p class="auth-panel__subtitle">欢迎回来，请登录你的 Acking 账号</p>
+          <h1 class="auth-panel__title">{{ activeHeading.title }}</h1>
+          <p class="auth-panel__subtitle">{{ activeHeading.subtitle }}</p>
         </header>
 
         <section v-if="phase === 'checking' || phase === 'redirecting'" class="status">
@@ -163,7 +231,21 @@ onMounted(trySessionLogin)
           <p>{{ phase === 'checking' ? '正在检查登录状态…' : '登录成功，正在跳转…' }}</p>
         </section>
 
-        <form v-else class="login-form" novalidate @submit.prevent="onSubmit">
+        <RegisterForm
+          v-else-if="mode === 'register'"
+          :initial-email="carriedEmail"
+          @back="switchMode('login')"
+          @success="(email) => handleFlowSuccess(email, '注册成功，请使用刚注册的账号登录')"
+        />
+
+        <ResetPasswordForm
+          v-else-if="mode === 'reset'"
+          :initial-email="carriedEmail"
+          @back="switchMode('login')"
+          @success="(email) => handleFlowSuccess(email, '密码已重置，请使用新密码登录')"
+        />
+
+        <form v-else class="auth-form" novalidate @submit.prevent="onSubmit">
           <div class="login-form__switches">
             <SegmentedControl
               v-model="method"
@@ -182,28 +264,16 @@ onMounted(trySessionLogin)
             />
           </div>
 
-          <div class="login-form__fields">
-            <TextField
+          <div class="auth-form__fields">
+            <EmailField
               v-if="channel === 'email'"
               key="email"
               v-model="form.identifier"
-              label="邮箱"
-              type="email"
-              inputmode="email"
               autocomplete="username"
-              placeholder="请输入邮箱"
-              required
               :disabled="submitting"
               :error="visibleError('identifier')"
               @blur="touched.identifier = true"
-            >
-              <template #icon>
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
-                  <rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" stroke-width="1.8" />
-                  <path d="m4 7 8 6 8-6" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
-                </svg>
-              </template>
-            </TextField>
+            />
             <TextField
               v-else
               key="phone"
@@ -227,83 +297,49 @@ onMounted(trySessionLogin)
               </template>
             </TextField>
 
-            <TextField
+            <PasswordField
               v-if="method === 'password'"
               v-model="form.password"
-              label="密码"
-              :type="passwordVisible ? 'text' : 'password'"
-              autocomplete="current-password"
-              placeholder="请输入密码"
-              required
               :disabled="submitting"
               :error="visibleError('password')"
               @blur="touched.password = true"
-            >
-              <template #icon>
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
-                  <rect x="4" y="10" width="16" height="11" rx="3" stroke="currentColor" stroke-width="1.8" />
-                  <path d="M8 10V7a4 4 0 0 1 8 0v3" stroke="currentColor" stroke-width="1.8" />
-                </svg>
-              </template>
-              <template #trailing>
-                <button
-                  type="button"
-                  class="icon-btn"
-                  :aria-label="passwordVisible ? '隐藏密码' : '显示密码'"
-                  :aria-pressed="passwordVisible"
-                  :disabled="submitting"
-                  @click="passwordVisible = !passwordVisible"
-                >
-                  <svg v-if="passwordVisible" viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
-                    <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
-                    <circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.8" />
-                  </svg>
-                  <svg v-else viewBox="0 0 24 24" width="18" height="18" fill="none" aria-hidden="true">
-                    <path d="M3 3l18 18M10.6 6a9.8 9.8 0 0 1 1.4-.1c6 0 9.5 6.1 9.5 6.1a17 17 0 0 1-2.6 3.3M6.6 6.9C4 8.7 2.5 12 2.5 12S6 18.5 12 18.5c1.6 0 3-.4 4.2-1M9.9 9.9a3 3 0 0 0 4.2 4.2" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-                  </svg>
-                </button>
-              </template>
-            </TextField>
-            <TextField
+            />
+            <VerifyCodeField
               v-else
               v-model="form.code"
-              label="验证码"
-              inputmode="numeric"
-              autocomplete="one-time-code"
-              placeholder="请输入 6 位验证码"
-              :maxlength="6"
-              required
+              :disabled="submitting"
+              :send-disabled="!channelSupported"
+              :sending="loginCode.sending.value"
+              :cooldown="loginCode.cooldown.value"
               :error="visibleError('code')"
               @blur="touched.code = true"
-            >
-              <template #icon>
-                <svg viewBox="0 0 24 24" width="18" height="18" fill="none">
-                  <path d="M12 3 4.5 6v5.5c0 4.6 3.1 8.1 7.5 9.5 4.4-1.4 7.5-4.9 7.5-9.5V6L12 3Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" />
-                  <path d="m9 12 2.2 2.2L15.5 10" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              </template>
-              <template #append>
-                <button type="button" class="login-form__code-btn" disabled title="暂未开放">
-                  获取验证码
-                </button>
-              </template>
-            </TextField>
+              @send="onSendLoginCode"
+            />
           </div>
 
           <p v-if="unsupportedHint" class="notice">{{ unsupportedHint }}</p>
+          <p v-if="successNotice" class="notice notice--success" role="status">{{ successNotice }}</p>
+          <p v-if="loginCode.hint.value" class="notice notice--success" role="status">
+            {{ loginCode.hint.value }}
+          </p>
+          <p v-if="loginCode.error.value" class="notice notice--error" role="alert">
+            {{ loginCode.error.value }}
+          </p>
           <p v-if="formError" class="notice notice--error" role="alert">{{ formError }}</p>
 
-          <div class="login-form__links">
+          <div class="auth-form__footer">
             <span>
               还没有账号?
-              <button type="button" class="link-btn link-btn--primary" @click="onNotAvailable('注册')">去注册</button>
+              <button type="button" class="link-btn link-btn--primary" @click="switchMode('register')">
+                去注册
+              </button>
             </span>
-            <button type="button" class="link-btn" @click="onNotAvailable('找回密码')">忘记密码?</button>
+            <button type="button" class="link-btn" @click="switchMode('reset')">忘记密码?</button>
           </div>
 
-          <button type="submit" class="login-form__submit" :disabled="submitting || !methodSupported">
+          <button type="submit" class="auth-submit" :disabled="submitting || !channelSupported">
             <span v-if="submitting" class="spinner spinner--light" aria-hidden="true" />
-            {{ submitting ? '登录中…' : methodSupported ? '登录' : '暂未开放' }}
+            {{ submitting ? '登录中…' : channelSupported ? '登录' : '暂未开放' }}
           </button>
         </form>
       </div>
@@ -316,7 +352,7 @@ onMounted(trySessionLogin)
   display: grid;
   grid-template-columns: 1fr 1.08fr;
   width: min(100%, 1040px);
-  min-height: 640px;
+  min-height: 660px;
   overflow: hidden;
   border-radius: 24px;
   background: #fff;
@@ -366,15 +402,20 @@ onMounted(trySessionLogin)
   color: var(--color-heading);
 }
 
+.auth-panel__back:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+
 .auth-panel__body {
   width: 100%;
   max-width: 400px;
   margin: auto;
-  padding-top: 12px;
+  padding-top: 8px;
 }
 
 .auth-panel__header {
-  margin-bottom: 28px;
+  margin-bottom: 24px;
 }
 
 .auth-panel__title {
@@ -409,12 +450,6 @@ onMounted(trySessionLogin)
   line-height: 1.7;
 }
 
-.login-form {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-
 .login-form__switches {
   display: flex;
   flex-wrap: wrap;
@@ -429,154 +464,6 @@ onMounted(trySessionLogin)
 
 .login-form__switches > :last-child {
   margin-bottom: 8px;
-}
-
-.login-form__fields {
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-  margin-top: 4px;
-}
-
-.icon-btn {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  margin-right: -6px;
-  border: 0;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--color-text-faint);
-  cursor: pointer;
-}
-
-.icon-btn:hover:not(:disabled) {
-  color: var(--color-heading);
-}
-
-.login-form__code-btn {
-  flex: none;
-  padding: 0 16px;
-  border: 1.5px solid var(--color-border);
-  border-radius: 12px;
-  background: var(--color-field);
-  color: var(--color-text-faint);
-  font: inherit;
-  font-size: 14px;
-  font-weight: 600;
-  cursor: not-allowed;
-}
-
-.notice {
-  margin: 0;
-  padding: 10px 14px;
-  border-radius: 10px;
-  background: var(--color-field-strong);
-  color: var(--color-text-muted);
-  font-size: 13px;
-  line-height: 1.5;
-}
-
-.notice--error {
-  background: #fff1f1;
-  color: var(--color-danger);
-}
-
-.login-form__links {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  color: var(--color-text-muted);
-  font-size: 14px;
-}
-
-.link-btn {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--color-text-muted);
-  font: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-
-.link-btn:hover {
-  color: var(--color-heading);
-}
-
-.link-btn--primary {
-  color: var(--color-primary);
-}
-
-.link-btn--primary:hover {
-  color: var(--color-primary-hover);
-}
-
-.login-form__submit {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 10px;
-  height: 50px;
-  margin-top: 4px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--color-primary);
-  color: #fff;
-  font: inherit;
-  font-size: 16px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  box-shadow: 0 8px 20px rgb(59 91 253 / 24%);
-  cursor: pointer;
-  transition: background-color 0.2s, box-shadow 0.2s, transform 0.1s;
-}
-
-.login-form__submit:hover:not(:disabled) {
-  background: var(--color-primary-hover);
-}
-
-.login-form__submit:active:not(:disabled) {
-  transform: translateY(1px);
-}
-
-.login-form__submit:disabled {
-  background: #a9b6f5;
-  box-shadow: none;
-  cursor: not-allowed;
-}
-
-.login-form__submit:focus-visible,
-.link-btn:focus-visible,
-.icon-btn:focus-visible,
-.auth-panel__back:focus-visible {
-  outline: 2px solid var(--color-primary);
-  outline-offset: 2px;
-}
-
-.spinner {
-  width: 26px;
-  height: 26px;
-  border: 3px solid var(--color-border);
-  border-top-color: var(--color-primary);
-  border-radius: 50%;
-  animation: spin 0.8s linear infinite;
-}
-
-.spinner--light {
-  width: 18px;
-  height: 18px;
-  border-width: 2px;
-  border-color: rgb(255 255 255 / 40%);
-  border-top-color: #fff;
-}
-
-@keyframes spin {
-  to {
-    transform: rotate(360deg);
-  }
 }
 
 @media (max-width: 860px) {
@@ -600,7 +487,7 @@ onMounted(trySessionLogin)
   }
 
   .auth-panel__body {
-    margin: 32px auto 0;
+    margin: 24px auto 0;
   }
 }
 </style>
